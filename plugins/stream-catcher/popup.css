@@ -308,3 +308,8 @@ button.link {
 }
 
 .hidden { display: none; }
+
+/* 合并进度贴在抓取卡片内部：它属于「下载并合并」这次动作，不单独成卡 */
+.merge { margin-top: 12px; }
+.merge .status { margin-top: 6px; }
+.merge.hidden { display: none; }
