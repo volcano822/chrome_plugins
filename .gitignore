@@ -1,0 +1,30 @@
+# macOS / editor
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Dependencies and local tooling (the extension itself has no runtime dependencies)
+node_modules/
+.npm/
+coverage/
+
+# Build and packaging artifacts
+dist/
+build/
+*.zip
+*.crx
+*.pem
+
+# Logs and environment files
+*.log
+.env
+.env.*
+
+# Local scratch files
+tmp/
+temp/

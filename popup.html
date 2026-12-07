@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+  <title>Stream Catcher · 视频流抓取器</title>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Stream Catcher</h1>
+      <p class="subtitle">把有权保存的视频留在本地</p>
+    </div>
+    <span id="badge" class="badge">待机</span>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="recordTitle">
+      <h2 id="recordTitle">录制当前标签页</h2>
+      <div class="row">
+        <label for="codec">编码</label>
+        <select id="codec">
+          <option value="mp4">MP4 · H.264（兼容优先）</option>
+          <option value="vp9" selected>WebM · VP9（体积优先）</option>
+          <option value="vp8">WebM · VP8（稳定优先）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="bitrate">视频码率</label>
+        <select id="bitrate">
+          <option value="4000000">4 Mbps</option>
+          <option value="8000000" selected>8 Mbps</option>
+          <option value="16000000">16 Mbps</option>
+          <option value="25000000">25 Mbps</option>
+        </select>
+      </div>
+      <button id="toggle" type="button" class="primary">开始录制</button>
+      <div id="status" class="status" role="status" aria-live="polite">尚未开始录制</div>
+      <p class="hint">边播放边录制，停止后保存为单个文件。适合 HLS、DASH 和浏览器可播放的其他分片流。</p>
+    </section>
+
+    <section class="card" aria-labelledby="urlTitle">
+      <h2 id="urlTitle">通过地址抓取</h2>
+      <div class="input-row">
+        <label class="sr-only" for="urlInput">视频播放列表、播放页或媒体直链</label>
+        <input id="urlInput" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="粘贴 m3u8、播放页或媒体直链">
+        <button id="urlGo" type="button" class="primary small">开始</button>
+      </div>
+      <div id="urlList" class="streams"></div>
+      <div id="urlMsg" class="status" role="status" aria-live="polite"></div>
+      <p class="hint">m3u8 自动下载并合并分片；播放页会尝试解析流地址；mp4、ts 等直链直接交给浏览器下载。</p>
+    </section>
+
+    <section id="mergeBox" class="card hidden" aria-label="分片合并进度">
+      <div class="bar" role="progressbar" aria-label="分片合并进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div>
+      <div id="mergeText" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="sniffTitle">
+      <div class="row between">
+        <h2 id="sniffTitle">当前页面检测到的媒体</h2>
+        <button id="refresh" type="button" class="link">重新检测</button>
+      </div>
+      <div id="streams" class="streams"><p class="empty">在当前标签页播放视频后，点击“重新检测”</p></div>
+    </section>
+  </main>
+
+  <p id="msg" class="msg" role="alert" aria-live="assertive"></p>
+
+  <footer class="legal">
+    <strong>仅供个人娱乐与技术学习 · 请支持正版</strong>
+    <span>仅保存你有权访问和保存的内容，不得用于侵权或商业传播。</span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

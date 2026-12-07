@@ -1,0 +1,65 @@
+name: Bug 报告
+description: 报告录制、地址解析、分片合并或保存问题
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请不要粘贴真实 Cookie、账号、令牌或私人签名 URL；媒体地址请使用脱敏示例。
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: 使用确认
+      options:
+        - label: 我仅在处理自己有权访问和保存的内容，且未要求绕过 DRM 或访问控制。
+          required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      placeholder: 你希望扩展执行什么操作？
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为与错误信息
+      placeholder: 实际发生了什么？请附上弹窗或扩展错误页中的脱敏错误信息。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: input
+    id: chrome
+    attributes:
+      label: Chrome 版本
+      placeholder: 例如 131.0.6778.86
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: 例如 macOS 15.2
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: 扩展版本或提交哈希
+      placeholder: 例如 1.0.0 或 abc1234
+  - type: textarea
+    id: tests
+    attributes:
+      label: 自测结果（可选）
+      description: 如果问题与开发代码有关，请提供 npm run check 和 npm test 的脱敏输出。
+      render: text

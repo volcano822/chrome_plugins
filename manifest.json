@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "视频流抓取器 Stream Catcher",
+  "version": "1.0.0",
+  "description": "在本地录制或合并你有权保存的视频流。仅供个人娱乐与技术学习，请支持正版。",
+  "author": "volcano822",
+  "homepage_url": "https://github.com/volcano822/chrome_plugins",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "downloads",
+    "storage",
+    "activeTab",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "视频流抓取器",
+    "default_popup": "popup.html"
+  }
+}
