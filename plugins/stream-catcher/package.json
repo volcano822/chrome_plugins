@@ -1,6 +1,6 @@
 {
   "name": "stream-catcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Manifest V3 Chrome extension for recording and merging video streams you are authorized to save.",
   "license": "MIT",
   "type": "module",
@@ -9,10 +9,11 @@
     "node": ">=18"
   },
   "scripts": {
-    "check": "node --check background.js && node --check naming.js && node --check offscreen.js && node --check popup.js",
-    "test": "node tests/hls-parse-test.mjs && node tests/capture-url-test.mjs && node tests/naming-test.mjs",
+    "check": "node --check background.js && node --check naming.js && node --check licensing.js && node --check offscreen.js && node --check popup.js",
+    "test": "node tests/hls-parse-test.mjs && node tests/capture-url-test.mjs && node tests/naming-test.mjs && node tests/licensing-test.mjs",
     "package": "node scripts/package.mjs",
-    "assets": "node scripts/make-store-assets.mjs"
+    "assets": "node scripts/make-store-assets.mjs",
+    "license": "node scripts/issue-license.mjs"
   },
   "repository": {
     "type": "git",

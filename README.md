@@ -7,9 +7,11 @@
 
 ## 插件列表
 
-| 插件 | 说明 | 目录 | 状态 |
+| 插件 | 说明 | 目录 | 授权 |
 | --- | --- | --- | --- |
-| [Stream Catcher](plugins/stream-catcher/README.md) | 录制当前标签页，或下载并合并有权保存的 HLS 视频流 | [`plugins/stream-catcher`](plugins/stream-catcher/) | 可用 |
+| [Stream Catcher](plugins/stream-catcher/README.md) | 录制当前标签页，或下载并合并有权保存的 HLS 视频流 | [`plugins/stream-catcher`](plugins/stream-catcher/) | 免费试用 7 天，之后录制与合并需 license（年付 ¥39 / 买断 ¥99）；检测与复制地址永久免费 |
+
+**关于付费：** 源码全部公开（MIT），付费买的是打包好的成品与后续维护，不是源码访问权。授权为离线签名校验，不联网、不上报。如果你愿意自己加载源码使用，同样可以——这不影响本仓库的开源许可。
 
 ## 快速开始
 
@@ -36,10 +38,12 @@ cd chrome_plugins
 │       ├── offscreen.*
 │       ├── popup.*
 │       ├── naming.js
+│       ├── licensing.js       # 授权与试用（离线验签）
 │       ├── icons/
 │       ├── tests/
 │       ├── scripts/            # 打包与商店素材生成
 │       ├── store/              # 商店截图与提审文案
+│       ├── pay/                # 购买页与收款码（不打包进扩展）
 │       ├── README.md
 │       └── CHANGELOG.md
 ├── scripts/                    # 仓库级校验工具

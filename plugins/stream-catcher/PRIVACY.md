@@ -20,8 +20,11 @@ Stream Catcher（下称"本扩展"）是一个在浏览器本地把视频流保�
 | 嗅探到的媒体地址（如 `.m3u8`、`.mp4`） | 在弹窗中列出，供你选择下载 | `chrome.storage.session`（仅内存） | 关闭浏览器、关闭该标签页或重新加载页面即清除 |
 | 录制/合并运行状态（是否录制中、已录体积、合并进度） | 弹窗展示进度，避免任务重复启动 | `chrome.storage.session`（仅内存） | 同上 |
 | 你生成的文件 | 保存到你的"下载"目录 | 你的本地磁盘 | 由你自己管理 |
+| 试用起始时间、license key | 判断试用是否到期、校验授权 | `chrome.storage.local`（本机磁盘） | 直到你清除浏览器数据或点击"清除已保存的 key" |
 
 `chrome.storage.session` 是 Chrome 提供的内存级存储，**不会写入磁盘**，也不参与 Chrome 同步。
+
+授权信息（试用起始时间、license key）用的是 `chrome.storage.local`，会存在本机磁盘上，但**只留在你自己的电脑里**：校验是离线签名验证，插件不向任何服务器请求授权状态，也不会上报 key、订单号或使用行为。清除浏览器数据或点击弹窗里的"清除已保存的 key"即可删除。
 
 ## 3. 网络请求
 
@@ -66,7 +69,7 @@ Stream Catcher（下称"本扩展"）是一个在浏览器本地把视频流保�
 
 Stream Catcher saves video streams to local files entirely inside your browser. It has no servers, no analytics, no accounts and no remote code. It does not read, modify or inject into the pages you visit.
 
-The extension stores only session-scoped state (sniffed media URLs, recording/merge progress) in `chrome.storage.session`, which lives in memory and is cleared when the browser or the tab closes. Network requests go only to the media servers you are already accessing, using your existing cookies, so that protected segments can be downloaded; nothing is relayed to the developer. Files are written to your own Downloads folder.
+The extension stores session-scoped state (sniffed media URLs, recording/merge progress) in `chrome.storage.session`, which lives in memory and is cleared when the browser or the tab closes. License data (trial start time and the license key you paste in) is stored in `chrome.storage.local` on your own machine; license checks are offline signature verifications and never contact a server. Network requests go only to the media servers you are already accessing, using your existing cookies, so that protected segments can be downloaded; nothing is relayed to the developer. Files are written to your own Downloads folder.
 
 Permissions are used as follows: `tabCapture` records the current tab after you click Start; `offscreen` hosts recording and segment merging because MV3 service workers lack DOM and `MediaRecorder`; `downloads` saves the result; `storage` keeps session state; `activeTab`/`tabs` read the current tab title and URL for filenames and stop recording on tab close; `webRequest` is used read-only to observe request URLs and list media candidates — requests are never modified, blocked or inspected; `<all_urls>` is required because media can be served by any site.
 

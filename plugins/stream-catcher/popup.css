@@ -63,6 +63,33 @@ h2 {
   color: var(--danger);
 }
 
+.badge.ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.badge.warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+#licCard.needs-key {
+  border-color: #f0c36d;
+  background: #fffdf5;
+}
+#licCard.needs-key input {
+  border-color: #f0c36d;
+  box-shadow: 0 0 0 3px rgba(240, 195, 109, 0.18);
+}
+
+.lic-actions {
+  margin: 8px 0 0;
+}
+
+.lic-actions .link:only-child {
+  margin-left: auto;
+}
+
 .card {
   margin-bottom: 10px;
   padding: 12px;

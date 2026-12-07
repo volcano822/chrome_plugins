@@ -36,19 +36,22 @@ const STATES = {
     recording: false,
     streams: DEMO_STREAMS,
     merge: {},
-    lastSaved: '示例影片 第08集 1080p 20261207-1530.mp4'
+    lastSaved: '示例影片 第08集 1080p 20261207-1530.mp4',
+    license: { state: 'trial', remaining: 7, endsAt: '2026-12-14T00:00:00.000Z' }
   },
   record: {
     recording: true,
     startedAt: Date.now() - 192000,
     bytes: 134217728,
     streams: DEMO_STREAMS,
-    merge: {}
+    merge: {},
+    license: { state: 'trial', remaining: 7, endsAt: '2026-12-14T00:00:00.000Z' }
   },
   merge: {
     recording: false,
     streams: DEMO_STREAMS,
-    merge: { running: true, pct: 68, text: '合并中 68% · 170/249 分片' }
+    merge: { running: true, pct: 68, text: '合并中 68% · 170/249 分片' },
+    license: { state: 'trial', remaining: 7, endsAt: '2026-12-14T00:00:00.000Z' }
   }
 };
 

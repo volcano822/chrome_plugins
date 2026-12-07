@@ -25,6 +25,16 @@ async function send(msg) {
   return chrome.runtime.sendMessage(msg);
 }
 
+/* 被授权闸门拦下时，把注意力引到授权卡片，而不是只丢一行红字 */
+function hintLicense(r) {
+  if (!r || r.code !== 'LICENSE_REQUIRED') return false;
+  $('#licCard').classList.add('needs-key');
+  $('#licState').textContent = r.error || '试用已结束，录制与合并需要 license';
+  const input = $('#licInput');
+  if (input) input.focus();
+  return true;
+}
+
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
@@ -63,7 +73,7 @@ function makeItem(item, statusEl) {
     merge.onclick = async () => {
       if (statusEl) statusEl.textContent = '';
       const r = await send({ type: 'merge', url: item.url, title: item.title });
-      if (r && r.ok === false && statusEl) statusEl.textContent = r.error;
+      if (r && r.ok === false && statusEl && !hintLicense(r)) statusEl.textContent = r.error;
     };
     ops.appendChild(merge);
   }
@@ -133,6 +143,77 @@ async function render() {
   }
 
   renderList($('#streams'), s.streams || [], 'sniffed', $('#msg'), '在当前标签页播放视频后，点击“重新检测”');
+
+  renderLicense(s.license);
+}
+
+/* ---------------- 授权 ---------------- */
+
+function renderLicense(lic) {
+  if (!lic) return;
+  const badge = $('#licBadge');
+  const text = $('#licState');
+  const row = $('#licRow');
+  const clear = $('#licClear');
+
+  if (lic.state === 'licensed') {
+    badge.textContent = '已授权';
+    badge.className = 'badge ok';
+    text.textContent = lic.exp
+      ? '有效期至 ' + lic.exp.slice(0, 10) + (lic.orderId ? ' · 订单 ' + lic.orderId : '')
+      : '永久授权' + (lic.orderId ? ' · 订单 ' + lic.orderId : '');
+    row.classList.add('hidden');
+    clear.classList.remove('hidden');
+  } else if (lic.state === 'trial') {
+    badge.textContent = '试用中';
+    badge.className = 'badge';
+    text.textContent = '试用剩余 ' + lic.remaining + ' 天，功能不受限制';
+    row.classList.add('hidden');
+    clear.classList.add('hidden');
+  } else {
+    badge.textContent = '未授权';
+    badge.className = 'badge warn';
+    text.textContent = lic.invalidReason
+      ? '已保存的 key 无效：' + lic.invalidReason
+      : '试用已结束，录制与合并需要 license';
+    row.classList.remove('hidden');
+    clear.classList.toggle('hidden', !lic.invalidReason);
+  }
+}
+
+async function activate() {
+  const input = $('#licInput');
+  const key = input.value.trim();
+  if (!key) {
+    $('#licState').textContent = '先粘贴 license key';
+    return;
+  }
+  const btn = $('#licGo');
+  btn.disabled = true;
+  try {
+    const r = await send({ type: 'license/activate', key });
+    if (!r || r.ok === false) throw new Error((r && r.error) || '激活失败');
+    input.value = '';
+    $('#licCard').classList.remove('needs-key');
+    $('#licState').textContent = '激活成功，正在刷新状态…';
+  } catch (e) {
+    $('#licState').textContent = String((e && e.message) || e);
+  } finally {
+    btn.disabled = false;
+    render();
+  }
+}
+
+function buy() {
+  send({ type: 'license/buy' }).catch(() => {});
+}
+
+async function clearKey() {
+  try {
+    await send({ type: 'license/clear' });
+  } finally {
+    render();
+  }
 }
 
 /* ---------------- 交互 ---------------- */
@@ -155,7 +236,10 @@ async function toggle() {
         mimeType: $('#codec').value,
         bitrate: Number($('#bitrate').value)
       });
-      if (r && r.ok === false) throw new Error(r.error);
+      if (r && r.ok === false) {
+        if (hintLicense(r)) return;
+        throw new Error(r.error);
+      }
     }
   } catch (e) {
     $('#msg').textContent = String((e && e.message) || e);
@@ -202,6 +286,12 @@ async function captureUrl() {
 $('#toggle').addEventListener('click', toggle);
 $('#refresh').addEventListener('click', () => { $('#msg').textContent = ''; sigs.sniffed = ''; render(); });
 $('#urlGo').addEventListener('click', captureUrl);
+$('#licGo').addEventListener('click', activate);
+$('#licBuy').addEventListener('click', buy);
+$('#licClear').addEventListener('click', clearKey);
+$('#licInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') activate();
+});
 $('#urlInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') captureUrl();
 });

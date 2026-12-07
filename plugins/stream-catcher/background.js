@@ -2,7 +2,7 @@
  * 职责：申请 tabCapture 流 ID、管理 offscreen 文档、嗅探媒体地址、把录好的 Blob 落到本地文件。
  */
 
-importScripts('naming.js');
+importScripts('naming.js', 'licensing.js');
 
 const OFFSCREEN_URL = 'offscreen.html';
 
@@ -255,7 +255,8 @@ async function buildState(tabId) {
     lastSaved: state.lastSaved,
     merge: state.merge,
     tabId: id,
-    streams: streams.slice(0, 60)
+    streams: streams.slice(0, 60),
+    license: await getLicenseStatus()
   };
 }
 
@@ -327,6 +328,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse(await buildState(msg.tabId));
           break;
         case 'start':
+          await requireLicense();
           await startRecording(msg);
           sendResponse({ ok: true });
           break;
@@ -335,6 +337,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         case 'merge':
+          await requireLicense();
           await startMerge(msg.url, msg.title);
           sendResponse({ ok: true });
           break;
@@ -343,11 +346,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, ...r });
           break;
         }
+        case 'license/status':
+          sendResponse(await getLicenseStatus());
+          break;
+        case 'license/activate': {
+          const r = await activateLicense(msg.key);
+          sendResponse(r);
+          break;
+        }
+        case 'license/clear':
+          await clearLicense();
+          sendResponse({ ok: true });
+          break;
+        case 'license/buy':
+          await chrome.tabs.create({ url: LIC_BUY_URL });
+          sendResponse({ ok: true });
+          break;
         default:
           sendResponse({ ok: false, error: '未知消息：' + msg.type });
       }
     } catch (e) {
-      sendResponse({ ok: false, error: String((e && e.message) || e) });
+      const message = String((e && e.message) || e);
+      const code = e && e.code ? String(e.code) : null;
+      sendResponse(code ? { ok: false, error: message, code } : { ok: false, error: message });
     }
   })();
   return true;
