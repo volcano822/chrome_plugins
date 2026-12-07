@@ -109,11 +109,15 @@ ffmpeg -i input.ts -c copy -bsf:a aac_adtstoasc output.mp4
 无需安装依赖或构建。运行测试需要 Node.js 18+。
 
 ```bash
-npm run check   # JavaScript 语法检查
-npm test        # 全部离线测试，失败时返回非零退出码
+npm run check    # JavaScript 语法检查
+npm test         # 全部离线测试，失败时返回非零退出码
+npm run package  # 打 Chrome 应用商店上传包到仓库 dist/
+npm run assets   # 重新生成商店截图（需要本机装有 Chrome）
 ```
 
 测试覆盖 HLS 解析、AES-128 解密、异常播放列表、手动地址分支、文件名清洗与长度限制。浏览器中的真实标签页录制仍需要人工验证，因为 `tabCapture` 依赖真实用户操作。
+
+打包脚本只收集运行时文件，并会校验图标、清单引用与压缩包内容，测试和文档不会混入上传包。
 
 ### 项目结构
 
@@ -124,10 +128,19 @@ npm test        # 全部离线测试，失败时返回非零退出码
 ├── offscreen.html / .js       # 标签页录制与 HLS 分片合并
 ├── naming.js                  # 统一文件名生成
 ├── popup.html / .css / .js    # 扩展弹窗
+├── icons/                     # 16 / 32 / 48 / 128 图标
 ├── tests/                     # 无第三方依赖的离线测试
-├── package.json               # check / test 脚本
+├── scripts/                   # 打包与商店素材生成
+├── store/                     # 商店截图与提审文案
+├── PRIVACY.md                 # 隐私政策
+├── PUBLISHING.md              # 发布到 Chrome 应用商店的步骤
+├── package.json               # check / test / package 脚本
 └── CHANGELOG.md               # 插件版本记录
 ```
+
+## 发布
+
+发布流程见 [PUBLISHING.md](PUBLISHING.md)，商店文案与素材见 [store/](store/)。隐私政策见 [PRIVACY.md](PRIVACY.md)。
 
 ## 贡献与支持
 

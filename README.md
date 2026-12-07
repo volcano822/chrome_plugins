@@ -36,7 +36,10 @@ cd chrome_plugins
 │       ├── offscreen.*
 │       ├── popup.*
 │       ├── naming.js
+│       ├── icons/
 │       ├── tests/
+│       ├── scripts/            # 打包与商店素材生成
+│       ├── store/              # 商店截图与提审文案
 │       ├── README.md
 │       └── CHANGELOG.md
 ├── scripts/                    # 仓库级校验工具
@@ -54,6 +57,7 @@ cd chrome_plugins
 npm run validate  # 校验所有 plugins/*/manifest.json
 npm run check     # 运行各插件声明的语法检查
 npm test          # 运行各插件声明的测试
+npm run package   # 打出各插件的 Chrome 应用商店上传包（输出到 dist/）
 ```
 
 只操作一个插件时，可使用 npm workspace：

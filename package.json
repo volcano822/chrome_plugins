@@ -14,7 +14,8 @@
   "scripts": {
     "validate": "node scripts/validate-manifests.mjs",
     "check": "npm run check --workspaces --if-present",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "package": "npm run package --workspaces --if-present"
   },
   "repository": {
     "type": "git",
