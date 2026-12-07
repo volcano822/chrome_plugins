@@ -271,6 +271,26 @@ function brief(r) {
   check('乱码提示是红色错误态', r.later.isErr === true);
 }
 
+/* 2.1 小写前缀 */
+{
+  const r = runCase('小写前缀', { key: 'sc1.xx.yy' });
+  check('小写前缀提示要大写', /大写 SC1/.test(r.later.text || ''), brief(r.later));
+  check('小写前缀不会变成已授权', r.later.badge !== '已授权');
+}
+
+/* 2.2 数字 1 打成字母 I */
+{
+  const r = runCase('字母I', { key: 'SCI.xx.yy' });
+  check('字母 I 被指出应为数字 1', /数字1/.test(r.later.text || ''), brief(r.later));
+}
+
+/* 2.3 形状像但内容不是 key */
+{
+  const r = runCase('占位', { key: 'SC1.xx.yy' });
+  check('占位内容被拒', /无法解析/.test(r.later.text || ''), brief(r.later));
+  check('占位内容不会写入授权', r.later.badge !== '已授权');
+}
+
 /* 3. 篡改签名 */
 {
   const r = runCase('篡改', { key: KEYS.tampered });

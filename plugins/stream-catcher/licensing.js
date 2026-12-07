@@ -41,7 +41,17 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   if (!raw) return { ok: false, reason: '请输入 license key' };
 
   const parts = raw.split('.');
-  if (parts.length !== 3 || parts[0] !== LIC_PREFIX) {
+  if (parts.length !== 3) {
+    return { ok: false, reason: '格式不对，应形如 SC1.xxx.yyy' };
+  }
+  if (parts[0] !== LIC_PREFIX) {
+    // 前缀错了要说清楚错在哪，别一律「格式不对」
+    if (parts[0].toUpperCase() === LIC_PREFIX) {
+      return { ok: false, reason: '前缀要写成大写 SC1' };
+    }
+    if (/^S[CI1][1Il|]$/i.test(parts[0])) {
+      return { ok: false, reason: '前缀是 S-C-数字1，不是字母 I 或 l' };
+    }
     return { ok: false, reason: '格式不对，应形如 SC1.xxx.yyy' };
   }
 
