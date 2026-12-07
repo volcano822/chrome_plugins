@@ -217,7 +217,7 @@ async function activate() {
   if (!key) {
     input.classList.add('invalid');
     input.focus();
-    flashLic('先粘贴 license key');
+    flashLic('请输入合法的 license');
     return;
   }
 

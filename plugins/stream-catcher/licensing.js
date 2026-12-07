@@ -3,6 +3,9 @@
 const LIC_PREFIX = 'SC1';
 const LIC_TRIAL_DAYS = 7;
 
+/* 结构不合法（格式、编码、长度、前缀）统一成这一句，不把内部细节抛给用户 */
+const LIC_BAD_KEY = '请输入合法的 license';
+
 /* 公钥（SPKI, base64）。私钥保存在本机 ~/.stream-catcher/，绝不入库。 */
 const LIC_PUBLIC_KEY_B64 = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEw7cRQaijv1pZVLrjQs9lTdOYAttuxy0UQVAYHi16AsvUsttzj7ZIrRcq4zgiAsewbqzV8wt3IxwoMC7ELBRvkA==';
 
@@ -45,19 +48,16 @@ function normalizeLicenseKey(key) {
  */
 async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   const raw = normalizeLicenseKey(key);
-  if (!raw) return { ok: false, reason: '请输入 license key' };
+  if (!raw) return { ok: false, reason: LIC_BAD_KEY };
 
   const parts = raw.split('.');
   if (parts.length !== 3) {
-    return { ok: false, reason: '格式不对，应形如 SC1.xxx.yyy' };
+    return { ok: false, reason: LIC_BAD_KEY };
   }
   // 前缀大小写不敏感（sc1 / Sc1 / sC1 都收），内部统一按 SC1 参与验签；
   // payload 和签名是 base64url，本身区分大小写，不能一起转。
   if (parts[0].toUpperCase() !== LIC_PREFIX) {
-    if (/^S[CI1][1Il|]$/i.test(parts[0])) {
-      return { ok: false, reason: '前缀是 S-C-数字1，不是字母 I 或 l' };
-    }
-    return { ok: false, reason: '格式不对，应形如 SC1.xxx.yyy' };
+    return { ok: false, reason: LIC_BAD_KEY };
   }
   const prefix = LIC_PREFIX;
 
@@ -65,7 +65,7 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   try {
     payload = JSON.parse(new TextDecoder().decode(licB64ToBytes(parts[1])));
   } catch (_) {
-    return { ok: false, reason: 'key 内容无法解析' };
+    return { ok: false, reason: LIC_BAD_KEY };
   }
 
   let good = false;
@@ -74,7 +74,7 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
     const sig = licB64ToBytes(parts[2]);
     // P-256 的 r||s 固定 64 字节；长度不对基本都是复制时被截断了
     if (sig.length !== 64) {
-      return { ok: false, reason: 'key 不完整，请整段重新复制' };
+      return { ok: false, reason: LIC_BAD_KEY };
     }
     const data = new TextEncoder().encode(prefix + '.' + parts[1]);
     good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, sig, data);
@@ -85,7 +85,7 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
 
   if (payload.exp) {
     const exp = Date.parse(payload.exp);
-    if (!Number.isFinite(exp)) return { ok: false, reason: '有效期格式错误', payload };
+    if (!Number.isFinite(exp)) return { ok: false, reason: LIC_BAD_KEY, payload };
     if (Date.now() > exp) {
       return { ok: false, reason: 'key 已于 ' + payload.exp.slice(0, 10) + ' 过期', payload };
     }

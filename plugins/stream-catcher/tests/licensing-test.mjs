@@ -121,7 +121,7 @@ for (const prefix of ['sc1', 'Sc1', 'sC1']) {
 {
   const parts = goodKey.split('.');
   r = await lic.verifyLicense('SC1.' + parts[1].toLowerCase() + '.' + parts[2], PUB_B64);
-  check('payload 被转小写后失败', r.ok === false, r.reason);
+  check('payload 被转小写后失败且提示统一', r.ok === false && /请输入合法的 license/.test(r.reason), r.reason);
 
   r = await lic.verifyLicense('SC1.' + parts[1] + '.' + parts[2].toUpperCase(), PUB_B64);
   check('签名被转大写后失败', r.ok === false, r.reason);
@@ -133,11 +133,11 @@ check('首尾带引号空白仍通过', r.ok === true, r.ok ? 'ok' : r.reason);
 
 /* 5. 格式错误 */
 r = await lic.verifyLicense('NOT-A-KEY', PUB_B64);
-check('格式错误给出提示', r.ok === false && /格式/.test(r.reason), r.reason);
+check('格式错误统一提示', r.ok === false && /请输入合法的 license/.test(r.reason), r.reason);
 
 /* 6. 空值 */
 r = await lic.verifyLicense('', PUB_B64);
-check('空 key 给出提示', r.ok === false, r.reason);
+check('空 key 给出提示', r.ok === false && /请输入合法的 license/.test(r.reason), r.reason);
 
 /* 7. 试用状态：刚安装 */
 const storeA = new Map();

@@ -259,15 +259,15 @@ function brief(r) {
 /* 1. 空输入 */
 {
   const r = runCase('空 key', { key: '' });
-  check('空 key 给出提示', /先粘贴 license key/.test(r.first.text || ''), brief(r.first));
-  check('空 key 提示在轮询后仍在', /先粘贴 license key/.test(r.later.text || ''), brief(r.later));
+  check('空 key 给出提示', /请输入合法的 license/.test(r.first.text || ''), brief(r.first));
+  check('空 key 提示在轮询后仍在', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
   check('空 key 输入框标红', r.later.inputInvalid === true);
 }
 
 /* 2. 完全不是 key */
 {
   const r = runCase('乱码', { key: 'hello-world' });
-  check('乱码被拒（格式提示）', /格式不对/.test(r.later.text || ''), brief(r.later));
+  check('乱码被拒', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
   check('乱码提示是红色错误态', r.later.isErr === true);
 }
 
@@ -281,13 +281,13 @@ function brief(r) {
 /* 2.2 数字 1 打成字母 I */
 {
   const r = runCase('字母I', { key: 'SCI.xx.yy' });
-  check('字母 I 被指出应为数字 1', /数字1/.test(r.later.text || ''), brief(r.later));
+  check('字母 I 前缀统一提示', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
 }
 
 /* 2.3 形状像但内容不是 key */
 {
   const r = runCase('占位', { key: 'SC1.xx.yy' });
-  check('占位内容被拒', /无法解析/.test(r.later.text || ''), brief(r.later));
+  check('占位内容统一提示', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
   check('占位内容不会写入授权', r.later.badge !== '已授权');
 }
 
@@ -343,7 +343,7 @@ function brief(r) {
 /* 7.3 半截 key（真实复制事故） */
 {
   const r = runCase('半截', { key: KEYS.valid.slice(0, KEYS.valid.length - 20) });
-  check('半截 key 被拒且提示明确', /不完整/.test(r.later.text || ''), brief(r.later));
+  check('半截 key 统一提示', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
   check('半截 key 未变成已授权', r.later.badge !== '已授权', 'badge=' + r.later.badge);
 }
 
