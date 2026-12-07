@@ -7,7 +7,7 @@ const LIC_TRIAL_DAYS = 7;
 const LIC_PUBLIC_KEY_B64 = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEw7cRQaijv1pZVLrjQs9lTdOYAttuxy0UQVAYHi16AsvUsttzj7ZIrRcq4zgiAsewbqzV8wt3IxwoMC7ELBRvkA==';
 
 /* 购买页地址：付款、选套餐、拿 key 都在这里 */
-const LIC_BUY_URL = 'https://volcano822.github.io/chrome_plugins/stream-catcher/pay/';
+const LIC_BUY_URL = 'https://volcano822.github.io/chrome_plugins/';
 
 function licB64ToBytes(b64) {
   const bin = atob(String(b64).replace(/-/g, '+').replace(/_/g, '/'));

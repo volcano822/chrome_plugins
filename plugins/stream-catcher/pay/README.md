@@ -21,24 +21,31 @@ cp ~/你的支付宝商户码.png plugins/stream-catcher/pay/alipay.png
 - `¥39` / `¥99` 两个价格
 - 「24 小时内」这句交付承诺
 
-## 3. 托管
+## 3. 托管（已启用）
 
-页面是纯静态的，任何能放 HTML 的静态托管都行。最省事的是 GitHub Pages：
+当前托管在 GitHub Pages 的 `gh-pages` 分支，地址：
 
-```bash
-# 仓库根目录执行，把 pay/ 单独发到 gh-pages 分支
-git subtree push --prefix plugins/stream-catcher/pay origin gh-pages
+```
+https://volcano822.github.io/chrome_plugins/
 ```
 
-或者直接把 `pay/` 目录里的文件丢到任意静态空间。
-
-托管地址必须与 `licensing.js` 里的常量一致：
+扩展里点「购买 license」会跳到这个地址。它由 `licensing.js` 的常量控制：
 
 ```js
-const LIC_BUY_URL = 'https://volcano822.github.io/chrome_plugins/stream-catcher/pay/';
+const LIC_BUY_URL = 'https://volcano822.github.io/chrome_plugins/';
 ```
 
-改完记得重新打包，否则插件里点「购买 license」还跳到旧地址。
+`gh-pages` 分支是独立的孤立分支，只放 `index.html`、`wechat.png`、`alipay.png` 三个文件。改完 `pay/` 里的内容要同步一次：
+
+```bash
+git worktree add --detach /tmp/ghpages origin/gh-pages
+cd /tmp/ghpages
+cp ~/opc/chrome/plugins/stream-catcher/pay/{index.html,wechat.png,alipay.png} .
+git commit -am "docs: update purchase page" && git push origin HEAD:gh-pages
+cd - && git worktree remove /tmp/ghpages
+```
+
+**换成自己的域名时**，改 `licensing.js` 的 `LIC_BUY_URL`，然后 `npm run package` 重新打包，否则插件里还跳旧地址。
 
 ## 4. 签发 license
 
