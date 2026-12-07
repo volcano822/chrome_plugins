@@ -13,7 +13,7 @@ const state = {
   bytes: 0,
   error: '',
   lastSaved: '',
-  merge: { running: false, pct: 0, text: '' }
+  tasks: []
 };
 
 /** tabId -> Map<url, {url, type, ts}> */
@@ -30,6 +30,14 @@ function persist() {
   try {
     chrome.storage.session.set({ appState: { ...state } }).catch(() => {});
   } catch (_) {}
+}
+
+let lastPersist = 0;
+function persistSoft() {
+  const now = Date.now();
+  if (now - lastPersist < 500) return;
+  lastPersist = now;
+  persist();
 }
 
 /* ---------------- 媒体地址嗅探 ---------------- */
@@ -134,37 +142,118 @@ async function readConcurrency() {
   }
 }
 
-async function startMerge(url, pageTitle) {
-  await hydrated;
-  const cur = state.merge || {};
-  const stale = cur.running && (!cur.startedAt || Date.now() - cur.startedAt > 5 * 60 * 1000);
-  if (cur.running && !stale) throw new Error('已有合并任务在跑，等它结束（5 分钟无响应会自动解锁）');
-  await ensureOffscreen();
-  state.merge = { running: true, pct: 0, text: '准备中…', startedAt: Date.now() };
-  persist();
+/* 批量地址：每行一个，也接受空格/逗号分隔；同一次提交内去重，并且跳过已在队列里的地址 */
+function canonicalUrl(u) {
+  try {
+    const x = new URL(u);
+    x.hash = '';
+    return x.href;
+  } catch (_) {
+    return String(u);
+  }
+}
 
-  // 标题优先级：调用方给的 > 当前标签页标题 > 从流地址推断
-  let title = cleanTitle(pageTitle);
-  if (!title) {
+function parseBatch(raw, existing = []) {
+  const seen = new Set(existing);
+  const urls = [];
+  const dup = [];
+  const bad = [];
+  for (const piece of String(raw || '').split(/[\s,，、;；]+/)) {
+    const s = piece.trim();
+    if (!s) continue;
+    let u;
+    try {
+      u = normalizeUrl(s);
+    } catch (_) {
+      bad.push(s);
+      continue;
+    }
+    const key = canonicalUrl(u);
+    if (seen.has(key)) {
+      dup.push(u);
+      continue;
+    }
+    seen.add(key);
+    urls.push(u);
+  }
+  return { urls, dup, bad };
+}
+
+function activeUrls() {
+  return (state.tasks || [])
+    .filter((t) => t.status === 'pending' || t.status === 'running' || t.status === 'saving')
+    .map((t) => canonicalUrl(t.url));
+}
+
+let taskSeq = 0;
+
+async function startBatch(raw, pageTitle) {
+  await hydrated;
+  const { urls, dup, bad } = parseBatch(raw, activeUrls());
+  if (!urls.length) {
+    if (dup.length) throw new Error(`这 ${dup.length} 个地址已经在队列里了`);
+    if (bad.length) throw new Error('地址不认识：' + bad.slice(0, 3).join(' '));
+    throw new Error('请输入地址');
+  }
+
+  await ensureOffscreen();
+  const conc = await readConcurrency();
+
+  // 标题优先级：调用方给的（页面标题）> 从地址推断
+  let fallback = cleanTitle(pageTitle);
+  if (!fallback) {
     try {
       const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (t && t.title) title = cleanTitle(t.title);
+      if (t && t.title) fallback = cleanTitle(t.title);
     } catch (_) {}
   }
-  if (!title) title = titleFromUrl(url);
+
+  // 同一毫秒内连着入队两次会撞 id，计数器保证唯一（取消是按 id 找任务的）
+  const base = Date.now();
+  const tasks = urls.map((url, i) => {
+    const id = `mk-${base}-${taskSeq++}-${i}`;
+    const title = (urls.length === 1 && fallback) ? fallback : titleFromUrl(url);
+    return { id, url, title, status: 'pending', pct: 0, text: '排队中', filename: '', error: '', hint: '', startedAt: 0, finishedAt: 0 };
+  });
+
+  state.tasks = [...(state.tasks || []), ...tasks].slice(-30);
+  persist();
 
   const res = await chrome.runtime.sendMessage({
     target: 'offscreen',
-    type: 'merge',
-    url,
-    title,
-    concurrency: await readConcurrency()
+    type: 'mergeBatch',
+    title: tasks[0].title,
+    tasks: tasks.map((t) => ({ id: t.id, url: t.url, title: t.title, concurrency: conc }))
   });
   if (!res || !res.ok) {
-    state.merge = { running: false, pct: 0, text: '' };
     state.error = (res && res.error) || '合并启动失败';
+    state.tasks = state.tasks.map((t) => (tasks.some((x) => x.id === t.id) ? { ...t, status: 'failed', text: '失败', error: state.error } : t));
     persist();
+    throw new Error(state.error);
   }
+
+  return { queued: tasks.length, dup: dup.length, bad: bad.length, ids: tasks.map((t) => t.id) };
+}
+
+async function startMerge(url, pageTitle) {
+  return startBatch(url, pageTitle);
+}
+
+async function cancelTask(id) {
+  const t = (state.tasks || []).find((x) => x.id === id);
+  if (!t) return { ok: true };
+  if (t.status === 'pending') {
+    t.status = 'canceled';
+    t.text = '已取消';
+    t.finishedAt = Date.now();
+  } else if (t.status === 'running' || t.status === 'saving') {
+    t.text = '正在取消…';
+  }
+  persist();
+  try {
+    await chrome.runtime.sendMessage({ target: 'offscreen', type: 'mergeCancel', id });
+  } catch (_) {}
+  return { ok: true, status: t.status };
 }
 
 /* ---------------- 手动地址 ---------------- */
@@ -261,8 +350,9 @@ chrome.downloads.onChanged.addListener((d) => {
   if (!mergeCleanup.has(d.id)) return;
   const state = d.state && d.state.current;
   if (state !== 'complete' && state !== 'interrupted') return;
+  const meta = mergeCleanup.get(d.id);
   mergeCleanup.delete(d.id);
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge' }).catch(() => {});
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id: meta && meta.id }).catch(() => {});
 });
 
 /* ---------------- 状态汇总 ---------------- */
@@ -285,7 +375,7 @@ async function buildState(tabId) {
     bytes: state.bytes,
     error: state.error,
     lastSaved: state.lastSaved,
-    merge: state.merge,
+    tasks: state.tasks || [],
     tabId: id,
     streams: streams.slice(0, 60),
     license: await getLicenseStatus()
@@ -313,33 +403,40 @@ function fromOffscreen(msg) {
       state.error = msg.error || '录制出错';
       state.recording = false;
       break;
-    case 'mergeProgress':
-      state.merge = {
-        running: true,
-        pct: msg.pct || 0,
-        text: msg.text || '',
-        startedAt: (state.merge && state.merge.startedAt) || Date.now()
-      };
+    case 'task': {
+      const t = msg.task || {};
+      const list = state.tasks || (state.tasks = []);
+      const i = list.findIndex((x) => x.id === t.id);
+      if (i >= 0) list[i] = { ...list[i], ...t, url: list[i].url || t.url };
+      else list.push({ ...t });
+      if (list.length > 30) state.tasks = list.slice(-30);
+      persistSoft();
       break;
-    case 'mergeFinished':
-      state.merge = { running: false, pct: 100, text: '合并完成，正在保存…' };
+    }
+    case 'mergeFinished': {
+      const t = (state.tasks || []).find((x) => x.id === msg.id);
+      if (t) t.text = '正在保存…';
       saveBlobUrl(msg.url, msg.filename)
         .then((r) => {
-          if (r.ok && r.id != null) mergeCleanup.set(r.id, msg.url);
-          else chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge' }).catch(() => {});
-          state.merge.text = r.ok ? '已保存：' + msg.filename : '已取消保存';
-          if (r.ok) state.lastSaved = msg.filename;
+          if (t) {
+            t.filename = msg.filename;
+            t.status = r.ok ? 'done' : 'canceled';
+            t.text = r.ok ? '已保存：' + msg.filename : '已取消保存';
+          }
+          if (r.ok && r.id != null) {
+            mergeCleanup.set(r.id, { id: msg.id, url: msg.url });
+            state.lastSaved = msg.filename;
+          } else {
+            chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id: msg.id }).catch(() => {});
+          }
         })
         .catch((e) => {
-          state.merge.text = '保存失败：' + String((e && e.message) || e);
-          chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge' }).catch(() => {});
+          if (t) { t.status = 'failed'; t.text = '保存失败'; t.error = String((e && e.message) || e); }
+          chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id: msg.id }).catch(() => {});
         })
         .finally(() => { persist(); });
       break;
-    case 'mergeFailed':
-      state.merge = { running: false, pct: 0, text: '' };
-      state.error = '合并失败：' + (msg.error || '');
-      break;
+    }
     default:
       break;
   }
@@ -373,8 +470,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         case 'merge':
           await requireLicense();
-          await startMerge(msg.url, msg.title);
-          sendResponse({ ok: true });
+          sendResponse({ ok: true, ...(await startMerge(msg.url, msg.title)) });
+          break;
+        case 'mergeBatch':
+          await requireLicense();
+          sendResponse({ ok: true, ...(await startBatch(msg.text, msg.title)) });
+          break;
+        case 'merge/cancel':
+          sendResponse(await cancelTask(msg.id));
           break;
         case 'captureUrl': {
           const r = await captureFromUrl(msg.url);

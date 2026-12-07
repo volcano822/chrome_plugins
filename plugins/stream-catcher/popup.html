@@ -53,16 +53,13 @@
       </div>
       <div class="input-row">
         <label class="sr-only" for="urlInput">视频播放列表、播放页或媒体直链</label>
-        <input id="urlInput" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="粘贴 m3u8、播放页或媒体直链">
-        <button id="urlGo" type="button" class="primary small">开始</button>
+        <input id="urlInput" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="粘贴一个 m3u8、播放页或媒体直链">
+        <button id="urlGo" type="button" class="primary small">加入队列</button>
       </div>
       <div id="urlList" class="streams"></div>
       <div id="urlMsg" class="status" role="status" aria-live="polite"></div>
-      <div id="mergeBox" class="merge hidden" aria-label="分片合并进度">
-        <div class="bar" role="progressbar" aria-label="分片合并进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div>
-        <div id="mergeText" class="status" role="status" aria-live="polite"></div>
-      </div>
-      <p class="hint">m3u8 自动下载并合并分片；播放页会尝试解析流地址；mp4、ts 等直链直接交给浏览器下载。分片先落到临时目录再合成，内存占用与文件大小无关；并发越高越快，也越吃带宽。</p>
+      <div id="taskList" class="tasks" aria-label="合并任务"></div>
+      <p class="hint">一次加一个地址；重复的地址不会再次入队，多个任务按加入顺序串行执行（同一时刻只跑一个，避免抢带宽）。分片先落到临时目录再合成，内存占用与文件大小无关；并发越高越快，也越吃带宽。</p>
     </section>
 
     <section class="card" id="licCard" aria-labelledby="licTitle">

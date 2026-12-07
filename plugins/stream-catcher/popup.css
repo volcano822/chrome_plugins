@@ -313,3 +313,57 @@ button.link {
 .merge { margin-top: 12px; }
 .merge .status { margin-top: 6px; }
 .merge.hidden { display: none; }
+
+/* 合并任务列表 */
+.tasks { margin-top: 8px; }
+.tasks:empty { display: none; }
+
+.task {
+  padding: 8px 0;
+  border-top: 1px solid #f1f2f4;
+}
+.task:first-child { border-top: none; }
+
+.task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-name {
+  flex: 1;
+  overflow: hidden;
+  color: #101828;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-state {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.task-state.err { color: #b42318; }
+.task-state.ok { color: #067647; }
+
+.task-sub {
+  margin-top: 2px;
+  color: #98a2b3;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task .bar { margin: 6px 0 4px; }
+
+.task-text {
+  color: var(--muted);
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.task.done .bar i { background: #12b76a; }
+.task.failed .bar i { background: #f04438; }
+.task.canceled .bar i { background: #d0d5dd; }

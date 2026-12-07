@@ -13,12 +13,8 @@ let audioCtx = null;
 let pageTitle = 'page';
 let blobUrls = [];
 let lastReport = 0;
-let merging = false;
 let finishing = false;
 let captureHint = '';
-let mergeHint = '';
-let lastMergeUrl = '';
-let memoryHead = null;
 
 /* 合并并发：默认 4，允许 1–8。调低更省内存，调高更快。 */
 const CONC_DEFAULT = 4;
@@ -43,16 +39,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else if (msg.type === 'stop') {
         await stopCapture();
         sendResponse({ ok: true });
-      } else if (msg.type === 'merge') {
-        if (merging) throw new Error('已有合并任务在跑');
+      } else if (msg.type === 'mergeBatch') {
         if (msg.title) pageTitle = msg.title;
-        mergeHls(msg.url, msg.concurrency).catch(async (e) => {
-          await cleanupMerge().catch(() => {});
-          post({ type: 'mergeFailed', error: String((e && e.message) || e) });
-        });
+        enqueueTasks(Array.isArray(msg.tasks) ? msg.tasks : []);
+        sendResponse({ ok: true });
+      } else if (msg.type === 'merge') {
+        // 单条入队（页面检测列表里的「下载并合并」仍走这里）
+        if (msg.title) pageTitle = msg.title;
+        enqueueTasks([{ id: msg.id || 'mk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), url: msg.url, title: msg.title, concurrency: msg.concurrency }]);
+        sendResponse({ ok: true });
+      } else if (msg.type === 'mergeCancel') {
+        cancelTask(msg.id);
         sendResponse({ ok: true });
       } else if (msg.type === 'cleanupMerge') {
-        cleanupMerge().catch(() => {});
+        cleanupMerge(msg.id).catch(() => {});
         sendResponse({ ok: true });
       } else {
         sendResponse({ ok: false, error: '未知类型：' + msg.type });
@@ -206,14 +206,26 @@ function attr(line, name) {
   return m ? m[1].replace(/^"|"$/g, '').trim() : null;
 }
 
-async function fetchBytes(url, tries = 3) {
+function abortError() {
+  const e = new Error('已取消');
+  e.name = 'AbortError';
+  return e;
+}
+
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) throw abortError();
+}
+
+async function fetchBytes(url, signal, tries = 3) {
   let last;
   for (let i = 0; i < tries; i++) {
+    throwIfAborted(signal);
     try {
-      const r = await fetch(url, { credentials: 'include' });
+      const r = await fetch(url, { credentials: 'include', signal });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return new Uint8Array(await r.arrayBuffer());
     } catch (e) {
+      if ((e && e.name) === 'AbortError') throw abortError();
       last = e;
       await new Promise((r) => setTimeout(r, 400 * (i + 1)));
     }
@@ -221,8 +233,8 @@ async function fetchBytes(url, tries = 3) {
   throw new Error(`${url} 拉取失败：${(last && last.message) || last}`);
 }
 
-async function fetchText(url) {
-  return new TextDecoder('utf-8').decode(await fetchBytes(url));
+async function fetchText(url, signal) {
+  return new TextDecoder('utf-8').decode(await fetchBytes(url, signal));
 }
 
 function hexToBytes(hex) {
@@ -243,10 +255,10 @@ function seqIv(seq) {
 
 const keyCache = new Map();
 
-async function decryptSegment(data, seg) {
+async function decryptSegment(data, seg, signal) {
   if (seg.key.method !== 'AES-128') throw new Error('不支持的 HLS 加密方式：' + seg.key.method);
   if (!seg.key.uri) throw new Error('EXT-X-KEY 缺少 URI');
-  if (!keyCache.has(seg.key.uri)) keyCache.set(seg.key.uri, await fetchBytes(seg.key.uri));
+  if (!keyCache.has(seg.key.uri)) keyCache.set(seg.key.uri, await fetchBytes(seg.key.uri, signal));
   const keyBytes = keyCache.get(seg.key.uri);
   const iv = seg.key.iv ? hexToBytes(seg.key.iv.replace(/^0[xX]/, '')) : seqIv(seg.seq);
   const ck = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['decrypt']);
@@ -275,17 +287,17 @@ function parseMaster(text, base) {
   return variants.sort((a, b) => b.bw - a.bw);
 }
 
-async function resolvePlaylist(url) {
-  mergeHint = '';
+async function resolvePlaylist(url, signal) {
+  let hint = '';
   let mediaUrl = url;
-  let text = await fetchText(url);
+  let text = await fetchText(url, signal);
 
   if (text.includes('#EXT-X-STREAM-INF')) {
     const variants = parseMaster(text, url);
     if (!variants.length) throw new Error('master playlist 里没解析出清晰度分支');
     mediaUrl = variants[0].url;
-    if (variants[0].resH) mergeHint = `${variants[0].resH}p`;
-    text = await fetchText(mediaUrl);
+    if (variants[0].resH) hint = `${variants[0].resH}p`;
+    text = await fetchText(mediaUrl, signal);
     if (text.includes('#EXT-X-STREAM-INF')) throw new Error('不支持嵌套的 master playlist');
   }
   if (text.includes('#EXT-X-ENDLIST') === false && !text.includes('#EXTINF')) {
@@ -328,7 +340,7 @@ async function resolvePlaylist(url) {
     throw new Error('该播放列表使用 EXT-X-BYTERANGE（单文件切片），请改用「录制」模式');
   }
   if (!segments.length) throw new Error('没有可下载的分片（直播流请改用「录制」模式）');
-  return { segments, mapUri, container: mapUri ? 'mp4' : 'ts' };
+  return { segments, mapUri, container: mapUri ? 'mp4' : 'ts', hint };
 }
 
 async function pool(items, worker, limit) {
@@ -401,14 +413,65 @@ async function concatParts(dir, count, ext) {
   return { file, size };
 }
 
-async function cleanupMerge() {
-  if (lastMergeUrl) {
-    try { URL.revokeObjectURL(lastMergeUrl); } catch (_) {}
-    lastMergeUrl = '';
-  }
+/* ---------------- 任务队列（串行执行） ---------------- */
+/* 一次可以排多个地址，但同一时刻只跑一个合并：分片下载本身就吃带宽，串行也让
+   进度、取消、临时目录的生命周期都变得可预测。每个任务有独立的 id 和 OPFS 子目录，
+   上一单的产物还在等下载时，不会被下一单清掉。 */
+
+const queue = [];
+let pumping = false;
+let currentTask = null;
+const taskBlobUrls = new Map(); // taskId -> blobUrl（等下载结束才释放）
+const usedNames = new Set();
+let mergeBase = null;
+
+function postTask(t) {
+  post({
+    type: 'task',
+    task: {
+      id: t.id,
+      url: t.url,
+      title: t.title || '',
+      status: t.status,
+      pct: t.pct || 0,
+      text: t.text || '',
+      filename: t.filename || '',
+      error: t.error || '',
+      hint: t.hint || '',
+      startedAt: t.startedAt || 0,
+      finishedAt: t.finishedAt || 0
+    }
+  });
+}
+
+async function baseDir() {
+  if (mergeBase) return mergeBase;
   const root = await opfsRoot();
-  if (!root) return;
-  try { await root.removeEntry(MERGE_DIR, { recursive: true }); } catch (_) {}
+  if (!root) return null;
+  try {
+    const base = await root.getDirectoryHandle(MERGE_DIR, { create: true });
+    // 上次异常退出留下的残留，进队列时统一清掉
+    for await (const name of base.keys()) {
+      try { await base.removeEntry(name, { recursive: true }); } catch (_) {}
+    }
+    mergeBase = base;
+    return base;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function cleanupTaskDir(id) {
+  if (!mergeBase || !id) return;
+  try { await mergeBase.removeEntry(id, { recursive: true }); } catch (_) {}
+}
+
+async function cleanupMerge(id) {
+  if (id && taskBlobUrls.has(id)) {
+    try { URL.revokeObjectURL(taskBlobUrls.get(id)); } catch (_) {}
+    taskBlobUrls.delete(id);
+  }
+  await cleanupTaskDir(id);
 }
 
 function fmtMB(n) {
@@ -416,79 +479,181 @@ function fmtMB(n) {
   return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
 }
 
-async function mergeHls(url, concurrency) {
-  merging = true;
-  const conc = clampConc(concurrency);
-  try {
-    post({ type: 'mergeProgress', pct: 0, text: '读取播放列表…' });
-    const { segments, mapUri, container } = await resolvePlaylist(url);
-    const total = segments.length;
+/* 同一次运行里重名时补 -2、-3，避免两单落到同一个文件名 */
+function uniqueName(name) {
+  if (!usedNames.has(name)) { usedNames.add(name); return name; }
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  let i = 2;
+  let out = `${stem}-${i}${ext}`;
+  while (usedNames.has(out)) { i++; out = `${stem}-${i}${ext}`; }
+  usedNames.add(out);
+  return out;
+}
 
-    const root = await opfsRoot();
-    const dir = root ? await freshMergeDir(root) : null;
-    if (!root) post({ type: 'mergeProgress', pct: 0, text: '暂存不可用，改用内存合并（大文件可能吃内存）' });
+async function runTask(t) {
+  t.status = 'running';
+  t.startedAt = Date.now();
+  t.pct = 0;
+  t.text = '读取播放列表…';
+  postTask(t);
 
-    let count = total;
-    let done = 0;
-    let gotBytes = 0;
-    const tick = () => {
-      const pct = Math.round((done / count) * 100);
-      post({
-        type: 'mergeProgress',
-        pct,
-        text: `${done}/${count} 分片 · ${fmtMB(gotBytes)} · ${pct}%`
-      });
-    };
+  const conc = clampConc(t.concurrency);
+  const { segments, mapUri, container, hint } = await resolvePlaylist(t.url, t.signal);
+  t.hint = hint || '';
 
-    // EXT-X-MAP 初始化段固定占 0 号位
-    if (mapUri) {
-      const head = await fetchBytes(mapUri);
-      gotBytes += head.byteLength;
-      if (dir) await writePart(dir, 0, head);
-      else memoryHead = head;
-      count = total + 1;
-      done++;
-      tick();
-    }
-
-    const memoryParts = dir ? null : new Array(total);
-    const offset = mapUri ? 1 : 0;
-
-    await pool(
-      segments.map((_, i) => i),
-      async (i) => {
-        let data = await fetchBytes(segments[i].url);
-        if (segments[i].key) data = await decryptSegment(data, segments[i]);
-        gotBytes += data.byteLength;
-        if (dir) await writePart(dir, i + offset, data);
-        else memoryParts[i] = data;
-        done++;
-        tick();
-      },
-      conc
-    );
-
-    const filename = buildFilename({ title: pageTitle, ext: container, hint: mergeHint });
-    const type = container === 'mp4' ? 'video/mp4' : 'video/mp2t';
-
-    let file;
-    if (dir) {
-      const out = await concatParts(dir, count, container);
-      file = out.file;
-      post({ type: 'mergeProgress', pct: 100, text: `拼接完成 · ${fmtMB(out.size)}，正在保存…` });
-    } else {
-      const blob = new Blob([...(memoryHead ? [memoryHead] : []), ...memoryParts], { type });
-      file = blob;
-      post({ type: 'mergeProgress', pct: 100, text: '拼接完成，正在保存…' });
-    }
-
-    const blobUrl = URL.createObjectURL(file);
-    lastMergeUrl = blobUrl;
-    blobUrls.push(blobUrl);
-    post({ type: 'mergeFinished', url: blobUrl, size: file.size, filename });
-    revokeOld();
-  } finally {
-    merging = false;
-    memoryHead = null;
+  const base = await baseDir();
+  let dir = null;
+  if (base) {
+    try { dir = await base.getDirectoryHandle(t.id, { create: true }); } catch (_) { dir = null; }
   }
+  if (!dir) {
+    t.text = '暂存不可用，改用内存合并（大文件可能吃内存）';
+    postTask(t);
+  }
+
+  const count = segments.length + (mapUri ? 1 : 0);
+  let done = 0;
+  let gotBytes = 0;
+  let lastTick = 0;
+  const tick = (force) => {
+    const now = Date.now();
+    if (!force && now - lastTick < 250) return;
+    lastTick = now;
+    t.pct = count ? Math.round((done / count) * 100) : 0;
+    t.text = `${done}/${count} 分片 · ${fmtMB(gotBytes)} · ${t.pct}%`;
+    postTask(t);
+  };
+
+  // EXT-X-MAP 初始化段固定占 0 号位
+  let head = null;
+  if (mapUri) {
+    head = await fetchBytes(mapUri, t.signal);
+    gotBytes += head.byteLength;
+    if (dir) await writePart(dir, 0, head);
+    done++;
+    tick(true);
+  }
+
+  const memoryParts = dir ? null : new Array(segments.length);
+  const offset = mapUri ? 1 : 0;
+
+  await pool(
+    segments.map((_, i) => i),
+    async (i) => {
+      throwIfAborted(t.signal);
+      let data = await fetchBytes(segments[i].url, t.signal);
+      if (segments[i].key) data = await decryptSegment(data, segments[i], t.signal);
+      gotBytes += data.byteLength;
+      if (dir) await writePart(dir, i + offset, data);
+      else memoryParts[i] = data;
+      done++;
+      tick(false);
+    },
+    conc
+  );
+  throwIfAborted(t.signal);
+  tick(true);
+
+  const filename = uniqueName(buildFilename({ title: t.title || pageTitle, ext: container, hint: t.hint }));
+  const type = container === 'mp4' ? 'video/mp4' : 'video/mp2t';
+
+  let file;
+  if (dir) {
+    const out = await concatParts(dir, count, container);
+    file = out.file;
+    t.text = `拼接完成 · ${fmtMB(out.size)}，正在保存…`;
+  } else {
+    file = new Blob([...(head ? [head] : []), ...memoryParts], { type });
+    t.text = '拼接完成，正在保存…';
+  }
+  t.pct = 100;
+  postTask(t);
+
+  const blobUrl = URL.createObjectURL(file);
+  taskBlobUrls.set(t.id, blobUrl);
+  blobUrls.push(blobUrl);
+  t.status = 'saving';
+  t.filename = filename;
+  t.finishedAt = Date.now();
+  postTask(t);
+  post({ type: 'mergeFinished', id: t.id, url: blobUrl, size: file.size, filename });
+  revokeOld();
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    while (queue.length) {
+      const t = queue.shift();
+      if (t.canceled) continue;
+      currentTask = t;
+      t.abort = new AbortController();
+      t.signal = t.abort.signal;
+      try {
+        await runTask(t);
+      } catch (e) {
+        if (t.canceled || (e && e.name) === 'AbortError') {
+          t.status = 'canceled';
+          t.text = '已取消';
+          t.error = '';
+        } else {
+          t.status = 'failed';
+          t.text = '失败';
+          t.error = String((e && e.message) || e);
+        }
+        t.finishedAt = Date.now();
+        await cleanupTaskDir(t.id);
+        postTask(t);
+      } finally {
+        currentTask = null;
+        t.abort = null;
+        t.signal = null;
+      }
+    }
+  } finally {
+    pumping = false;
+  }
+}
+
+function enqueueTasks(list) {
+  for (const raw of list) {
+    if (!raw || !raw.id || !raw.url) continue;
+    const t = {
+      id: String(raw.id),
+      url: String(raw.url),
+      title: raw.title || pageTitle,
+      concurrency: raw.concurrency,
+      status: 'pending',
+      pct: 0,
+      text: '排队中',
+      canceled: false
+    };
+    queue.push(t);
+    postTask(t);
+  }
+  pump();
+}
+
+function cancelTask(id) {
+  const i = queue.findIndex((x) => x.id === id);
+  if (i >= 0) {
+    const [t] = queue.splice(i, 1);
+    t.canceled = true;
+    t.status = 'canceled';
+    t.text = '已取消';
+    t.finishedAt = Date.now();
+    postTask(t);
+    return;
+  }
+  if (currentTask && currentTask.id === id) {
+    currentTask.canceled = true;
+    currentTask.text = '正在取消…';
+    postTask(currentTask);
+    try { if (currentTask.abort) currentTask.abort.abort(); } catch (_) {}
+    return;
+  }
+  post({ type: 'task', task: { id, status: 'canceled', text: '已取消' } });
 }

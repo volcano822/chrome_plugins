@@ -37,8 +37,8 @@ const chrome = {
     onMessage: { addListener(fn) { log.msgListeners.push(fn); } },
     getContexts: async () => [{}],
     sendMessage: async (message) => {
-      if (message.type === 'merge') {
-        log.merge.push(message.url);
+      if (message.type === 'mergeBatch') {
+        for (const t of message.tasks || []) log.merge.push(t.url);
         log.mergeTitle = message.title;
       }
       return { ok: true };
@@ -73,6 +73,8 @@ const ctx = {
   Promise
 };
 vm.createContext(ctx);
+// buildState 会读授权状态；这个文件不加载 licensing.js，给个桩
+ctx.getLicenseStatus = async () => ({ state: 'trial', remaining: 7 });
 vm.runInContext(namingSrc + '\n' + src, ctx);
 
 const results = [];
@@ -97,10 +99,15 @@ log.msgListeners[0](
 );
 await new Promise((resolve) => setTimeout(resolve, 20));
 
-/* 2) 直接贴 m3u8 */
+/* 2) 再贴一次同一个 m3u8：已在队列里，应该被去重拦下 */
 log.merge.length = 0;
-const r2 = await ctx.captureFromUrl(STREAM);
-check('贴 m3u8 直接进入合并', r2.kind === 'merge' && log.merge.length === 1, r2.kind);
+let dupMsg = '';
+try { await ctx.captureFromUrl(STREAM); } catch (e) { dupMsg = e.message; }
+check('重复地址不再入队', log.merge.length === 0 && /已经在队列里/.test(dupMsg), dupMsg);
+
+/* 2.1) 换个地址正常入队 */
+const r2 = await ctx.captureFromUrl('https://cdn.example.com/v2/index.m3u8');
+check('贴 m3u8 直接进入合并', r2.kind === 'merge' && log.merge.length === 1 && log.merge[0] === 'https://cdn.example.com/v2/index.m3u8', r2.kind);
 
 /* 3) mp4 直链交给下载器 */
 const r3 = await ctx.captureFromUrl('https://cdn.example.com/a/b/影片 01.mp4?sig=1');
@@ -137,6 +144,44 @@ check('拒绝 blob/javascript 协议', /不支持/.test(protocolError), protocol
 let emptyError = '';
 try { await ctx.captureFromUrl('https://example.com/'); } catch (error) { emptyError = error.message; }
 check('无流地址给出可操作提示', /没找到|页面打开失败/.test(emptyError), emptyError.slice(0, 60));
+
+/* 8) 批量解析与去重 */
+{
+  const r = ctx.parseBatch('https://a.com/1.m3u8\n  https://a.com/1.m3u8  \nhttps://a.com/2.m3u8', []);
+  check('批量：同一次提交内去重', r.urls.length === 2 && r.dup.length === 1, JSON.stringify(r));
+  check('批量：保留首次出现的顺序', r.urls[0] === 'https://a.com/1.m3u8' && r.urls[1] === 'https://a.com/2.m3u8', r.urls.join(','));
+  check('批量：报告重复条数', r.dup.length === 1);
+}
+
+{
+  const r = ctx.parseBatch('https://a.com/1.m3u8', ['https://a.com/1.m3u8']);
+  check('批量：已在队列里的地址被跳过', r.urls.length === 0 && r.dup.length === 1, JSON.stringify(r));
+}
+
+{
+  const r = ctx.parseBatch('https://a.com/1.m3u8#t=3\nhttps://a.com/1.m3u8', []);
+  check('批量：仅 hash 不同视为同一地址', r.urls.length === 1 && r.dup.length === 1, JSON.stringify(r));
+}
+
+{
+  const r = ctx.parseBatch('blob:https://x/1\nfile:///tmp/a.m3u8', []);
+  check('批量：不支持的协议计入无法识别', r.urls.length === 0 && r.bad.length === 2, JSON.stringify(r));
+}
+
+{
+  const first = await ctx.startBatch('https://a.com/dup.m3u8', '');
+  check('入队：单地址入队成功', first && first.queued === 1, JSON.stringify(first));
+  let dupErr = '';
+  try { await ctx.startBatch('https://a.com/dup.m3u8', ''); } catch (e) { dupErr = e.message; }
+  check('入队：重复地址被拒并说明原因', /已经在队列里/.test(dupErr), dupErr);
+  const second = await ctx.startBatch('https://a.com/other.m3u8', '');
+  check('入队：新地址照常入队', second && second.queued === 1, JSON.stringify(second));
+  const state = await ctx.buildState(1);
+  const pending = state.tasks.filter((t) => t.status === 'pending' || t.status === 'running');
+  const ids = pending.map((t) => t.id);
+  check('入队：每个任务有独立 id', pending.length === 4 && new Set(ids).size === 4, ids.join(','));
+  check('入队：任务保留各自的原始地址', pending.some((t) => t.url === 'https://a.com/other.m3u8') && pending.some((t) => t.url === 'https://a.com/dup.m3u8'), pending.map((t) => t.url).join(' | '));
+}
 
 console.log(results.join('\n'));
 const failed = results.some((result) => result.startsWith('FAIL'));
