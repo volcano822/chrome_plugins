@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import path from 'node:path';
 
 const SRC = path.join(import.meta.dirname, '..', 'licensing.js');
+const CORE = path.join(import.meta.dirname, '..', 'licensing-core.js');
 
 let pass = 0;
 let fail = 0;
@@ -71,6 +72,8 @@ function loadModule(store = new Map(), now = Date.now()) {
   };
 
   const code =
+    readFileSync(CORE, 'utf8') +
+    '\n' +
     readFileSync(SRC, 'utf8') +
     '\nglobalThis.__lic = { verifyLicense, getLicenseStatus, activateLicense, clearLicense, requireLicense, LIC_TRIAL_DAYS };';
 

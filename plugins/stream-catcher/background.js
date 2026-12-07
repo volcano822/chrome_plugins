@@ -2,7 +2,7 @@
  * 职责：申请 tabCapture 流 ID、管理 offscreen 文档、嗅探媒体地址、把录好的 Blob 落到本地文件。
  */
 
-importScripts('naming.js', 'licensing.js');
+importScripts('naming.js', 'licensing-core.js', 'licensing.js');
 
 const OFFSCREEN_URL = 'offscreen.html';
 

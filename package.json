@@ -12,10 +12,13 @@
     "node": ">=18"
   },
   "scripts": {
-    "validate": "node scripts/validate-manifests.mjs",
+    "validate": "node scripts/validate-manifests.mjs && node scripts/lic-core-sync.mjs --check && node scripts/license.mjs check",
     "check": "npm run check --workspaces --if-present",
-    "test": "npm test --workspaces --if-present",
-    "package": "npm run package --workspaces --if-present"
+    "test": "npm test --workspaces --if-present && node tests/license-cli-test.mjs",
+    "package": "npm run package --workspaces --if-present",
+    "lic": "node scripts/license.mjs",
+    "lic:sync": "node scripts/lic-core-sync.mjs",
+    "lic:check": "node scripts/lic-core-sync.mjs --check && node scripts/license.mjs check"
   },
   "repository": {
     "type": "git",

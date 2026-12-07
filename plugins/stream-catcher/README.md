@@ -183,7 +183,7 @@ npm run assets   # 重新生成商店截图（需要本机装有 Chrome）
 ├── popup.html / .css / .js    # 扩展弹窗
 ├── icons/                     # 16 / 32 / 48 / 128 图标
 ├── tests/                     # 无第三方依赖的离线测试
-├── scripts/                   # 打包、素材、签发 license、ts2mp4
+├── scripts/                   # 打包、素材、旧版签发入口、ts2mp4
 ├── store/                     # 商店截图与提审文案
 ├── pay/                       # 购买页与收款码（不打包进扩展）
 ├── PRIVACY.md                 # 隐私政策

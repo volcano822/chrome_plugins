@@ -1,45 +1,24 @@
-/* 授权与试用：离线 ECDSA P-256 签名校验，不依赖服务器 */
+/* 授权与试用：离线验签，不依赖服务器。
+ *
+ * 算法与编解码都在 licensing-core.js（源文件 lib/licensing-core.mjs，由 npm run lic:sync 生成），
+ * 多个插件共用同一份实现；这里只负责本插件的试用计时、存储与闸门。
+ */
 
 const LIC_PREFIX = 'SC1';
 const LIC_TRIAL_DAYS = 7;
 
 /* 校验失败统一用这一句，不把内部细节抛给用户 */
-const LIC_BAD_KEY = '请输入合法的 license';
+const LIC_BAD_KEY = LicCore.LIC_BAD_KEY;
 
-/* 公钥（SPKI, base64）。私钥保存在本机 ~/.stream-catcher/，绝不入库。 */
+/* 公钥（SPKI, base64）。私钥保存在本机，路径见仓库根 licenses.json，绝不入库。 */
 const LIC_PUBLIC_KEY_B64 = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEw7cRQaijv1pZVLrjQs9lTdOYAttuxy0UQVAYHi16AsvUsttzj7ZIrRcq4zgiAsewbqzV8wt3IxwoMC7ELBRvkA==';
 
-/* 购买页地址：付款、选套餐、拿 key 都在这里 */
+/* 购买页地址：付款、拿 key 都在这里 */
 const LIC_BUY_URL = 'https://volcano822.github.io/chrome_plugins/';
 
-function licB64ToBytes(b64) {
-  const bin = atob(String(b64).replace(/-/g, '+').replace(/_/g, '/'));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-let licPubKey = null;
-async function licLoadKey(b64) {
-  if (licPubKey) return licPubKey;
-  licPubKey = await crypto.subtle.importKey(
-    'spki',
-    licB64ToBytes(b64),
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    false,
-    ['verify']
-  );
-  return licPubKey;
-}
-
-/**
- * 规范化用户输入的 key：去掉首尾引号、反引号与空白。
- * 只动首尾包裹字符，绝不动中间内容 —— payload 与签名区分大小写。
- */
+/** 规范化用户输入的 key（去掉首尾引号/反引号/空白，实现见 licensing-core.js） */
 function normalizeLicenseKey(key) {
-  return String(key || '')
-    .replace(/^["'`\u201c\u201d\u2018\u2019\s]+|["'`\u201c\u201d\u2018\u2019\s]+$/g, '')
-    .trim();
+  return LicCore.licNormalizeKey(key);
 }
 
 /**
@@ -47,43 +26,7 @@ function normalizeLicenseKey(key) {
  * 返回 { ok, payload } 或 { ok:false, reason }
  */
 async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
-  const raw = normalizeLicenseKey(key);
-  if (!raw) return { ok: false, reason: LIC_BAD_KEY };
-
-  const parts = raw.split('.');
-  if (parts.length !== 3) {
-    return { ok: false, reason: LIC_BAD_KEY };
-  }
-  // 前缀大小写不敏感（sc1 / Sc1 / sC1 都收），内部统一按 SC1 参与验签；
-  // payload 和签名是 base64url，本身区分大小写，不能一起转。
-  if (parts[0].toUpperCase() !== LIC_PREFIX) {
-    return { ok: false, reason: LIC_BAD_KEY };
-  }
-  const prefix = LIC_PREFIX;
-
-  let payload;
-  try {
-    payload = JSON.parse(new TextDecoder().decode(licB64ToBytes(parts[1])));
-  } catch (_) {
-    return { ok: false, reason: LIC_BAD_KEY };
-  }
-
-  let good = false;
-  try {
-    const pub = await licLoadKey(publicKeyB64);
-    const sig = licB64ToBytes(parts[2]);
-    // P-256 的 r||s 固定 64 字节；长度不对基本都是复制时被截断了
-    if (sig.length !== 64) {
-      return { ok: false, reason: LIC_BAD_KEY };
-    }
-    const data = new TextEncoder().encode(prefix + '.' + parts[1]);
-    good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, sig, data);
-  } catch (_) {
-    good = false;
-  }
-  if (!good) return { ok: false, reason: LIC_BAD_KEY };
-
-  return { ok: true, payload };
+  return LicCore.licVerifyKey(key, publicKeyB64, LIC_PREFIX);
 }
 
 /**

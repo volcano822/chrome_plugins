@@ -38,7 +38,8 @@ cd chrome_plugins
 │       ├── offscreen.*
 │       ├── popup.*
 │       ├── naming.js
-│       ├── licensing.js       # 授权与试用（离线验签）
+│       ├── licensing-core.js  # 验签算法（生成文件，勿手改）
+│       ├── licensing.js       # 试用计时与授权闸门
 │       ├── icons/
 │       ├── tests/
 │       ├── scripts/            # 打包与商店素材生成
@@ -46,7 +47,10 @@ cd chrome_plugins
 │       ├── pay/                # 购买页与收款码（不打包进扩展）
 │       ├── README.md
 │       └── CHANGELOG.md
-├── scripts/                    # 仓库级校验工具
+├── lib/
+│   └── licensing-core.mjs      # license 的唯一实现（签发/验签/编解码）
+├── licenses.json               # 插件 → 前缀 / 密钥目录 / 公钥出处
+├── scripts/                    # 仓库级校验与授权工具
 ├── .github/                    # CI、Issue 与 PR 模板
 ├── LICENSE                     # 默认适用于仓库内原创代码
 ├── CONTRIBUTING.md
@@ -72,6 +76,32 @@ npm test --workspace stream-catcher
 ```
 
 也可以直接进入插件目录运行其脚本。
+
+## 授权与签发（多插件共用一套）
+
+算法只有一份：`lib/licensing-core.mjs`（ECDSA P-256 + SHA-256，WebCrypto 实现，Node 与浏览器通用）。
+插件里不能直接 import ESM，所以 `npm run lic:sync` 会把它生成为各插件的 `licensing-core.js`，
+CI 用 `npm run lic:check` 检查生成物没有漂移。
+
+```bash
+npm run lic -- list                                   # 有哪些插件、前缀、密钥在哪儿
+npm run lic -- init  --plugin <插件名> --prefix AB1    # 给新插件生成密钥对
+npm run lic -- pubkey --plugin <插件名>                # 打印要填进代码的公钥
+npm run lic -- issue --plugin <插件名> --id <订单号>    # 签发（永久，无到期日）
+npm run lic -- verify [--plugin <插件名>] <key>        # 验签；不指定插件会自动认归属
+npm run lic -- check                                  # 私钥 / 公钥文件 / 代码内嵌公钥三者对齐
+```
+
+密钥默认放 `~/.chrome-plugins/<插件名>/`（私钥 600）；`licenses.json` 里可以给单个插件指定别的目录，
+`stream-catcher` 就沿用原有的 `~/.stream-catcher/`，已经发出去的 key 继续有效。
+
+新插件接入授权只要三步：
+
+1. `npm run lic -- init --plugin <插件名> --prefix <自己的前缀>`，把打印出的公钥填进插件常量。
+2. 在 `licenses.json` 登记 `prefix` 与 `publicKeySource`（公钥所在文件）。
+3. 插件里 `<script src="licensing-core.js">`（Service Worker 用 `importScripts`）**先**加载核心，再加载自己的 `licensing.js`。
+
+前缀是每个插件自己的（例如 `SC1`、`AB1`），A 插件的 key 粘到 B 插件里会直接判为非法。
 
 ## 新增插件
 

@@ -38,6 +38,7 @@ const RUNTIME_FILES = [
   'manifest.json',
   'background.js',
   'naming.js',
+  'licensing-core.js',
   'licensing.js',
   'offscreen.html',
   'offscreen.js',

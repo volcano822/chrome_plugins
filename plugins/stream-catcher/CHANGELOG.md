@@ -26,6 +26,7 @@
 
 ### Changed
 
+- 授权算法抽成公共实现 `lib/licensing-core.mjs`，由 `npm run lic:sync` 生成各插件的 `licensing-core.js`；签发与验签统一到仓库根 `scripts/license.mjs`，支持多插件、每个插件独立密钥与前缀。
 - 定价与收款：只保留微信个人收款码，价格 ¥1 一次性买断；支付宝区块与套餐对比一并删除。
 - 隐私政策补充：试用起始时间与 license key 存放在 `chrome.storage.local`，不上传。
 - 商店提审文案披露付费与试用，避免被判功能与描述不符。

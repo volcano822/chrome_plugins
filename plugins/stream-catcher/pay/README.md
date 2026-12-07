@@ -51,22 +51,22 @@ cd - && git worktree remove /tmp/ghpages
 签发在你本机完成，私钥不出本机，不需要服务器。
 
 ```bash
-cd plugins/stream-catcher
+cd <仓库根>
 
-# 首次：生成密钥对（只需一次）
-node scripts/issue-license.mjs init
+# 每卖出一单（license 永久，没有期限参数）
+npm run lic -- issue --plugin stream-catcher --id ORD20261207001
 
-# 每卖出一单
-node scripts/issue-license.mjs issue --id ORD20261207001 --days 365
-node scripts/issue-license.mjs issue --id ORD20261207002 --days 0    # 0 表示永久
+# 买家说 key 用不了时，先自检（不带 --plugin 也能自动认出归属）
+npm run lic -- verify SC1.xxx.yyy
 
-# 买家说 key 用不了时，先自检
-node scripts/issue-license.mjs verify SC1.xxx.yyy
+# 换机器后确认私钥 / 公钥文件 / 代码内嵌公钥三者对得上
+npm run lic -- check
 ```
 
-- 私钥位置：`~/.stream-catcher/license-private.pem`（权限 600）
+- 私钥位置：`~/.stream-catcher/license-private.pem`（权限 600），由 `licenses.json` 指定
 - 公钥：`~/.stream-catcher/license-public.pem`，对应值已写进 `licensing.js`
-- `init` 会把公钥打印出来，也提示填到哪一行
+- 老命令 `node scripts/issue-license.mjs issue --id X` 仍然可用，只是转发到上面这套公共脚本
+- 多插件共用同一套工具，算法只有一份（`lib/licensing-core.mjs`），详见仓库根 README
 
 **私钥一定要离线备份（U 盘或密码管理器）。** 私钥丢了以后无法再签发新 key，已发出的 key 仍然有效。
 

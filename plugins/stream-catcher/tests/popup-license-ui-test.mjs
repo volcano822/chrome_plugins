@@ -194,7 +194,7 @@ function runCase(name, { key = '', agoDays = 0, clearAfter = false, savedKey = n
   const dir = mkdtempSync(path.join(tmpdir(), 'sc-ui-'));
   const html = readFileSync(path.join(PLUGIN_DIR, 'popup.html'), 'utf8');
 
-  for (const f of ['popup.css', 'popup.js', 'licensing.js']) {
+  for (const f of ['popup.css', 'popup.js', 'licensing-core.js', 'licensing.js']) {
     copyFileSync(path.join(PLUGIN_DIR, f), path.join(dir, f));
   }
 

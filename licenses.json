@@ -1,0 +1,8 @@
+{
+  "stream-catcher": {
+    "prefix": "SC1",
+    "keyring": "~/.stream-catcher",
+    "publicKeySource": "plugins/stream-catcher/licensing.js",
+    "buyUrl": "https://volcano822.github.io/chrome_plugins/"
+  }
+}
