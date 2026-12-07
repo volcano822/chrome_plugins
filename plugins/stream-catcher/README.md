@@ -79,6 +79,33 @@ Some Video Title 20261207-1325.webm
 ffmpeg -i input.ts -c copy -bsf:a aac_adtstoasc output.mp4
 ```
 
+## macOS 打开文件时提示“无法验证”
+
+保存好的 `.ts` 双击时，macOS 可能弹出「Apple 无法验证……是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」。这是浏览器下载文件自带的 `com.apple.quarantine` 隔离标记触发的 Gatekeeper 检查，**不代表文件损坏或有病毒**。
+
+三个处理方式，任选其一：
+
+1. **直接换播放器**：VLC、IINA 都能播 `.ts`，不受影响。
+2. **清掉隔离标记**（只去提示，不改文件）：
+
+   ```bash
+   xattr -d com.apple.quarantine "文件名.ts"
+   # 批量
+   find ~/Downloads -name '*.ts' -exec xattr -d com.apple.quarantine {} \;
+   ```
+
+3. **转封装成 MP4**（推荐，转完双击就能播，画质无损）：
+
+   ```bash
+   brew install ffmpeg
+   ./scripts/ts2mp4.sh            # 处理 ~/Downloads 下所有 .ts
+   ./scripts/ts2mp4.sh 某文件.ts   # 只处理一个
+   ```
+
+`ts2mp4.sh` 会先清隔离标记，再用 `-c copy` 无损转封装，不重新编码。
+
+另外，**录制模式默认已改为 MP4**（H.264 + AAC），产物可直接双击播放，不需要这一步；只有 HLS 合并出来的 TS 需要。
+
 ## 限制
 
 | 情况 | 行为与建议 |
@@ -130,7 +157,7 @@ npm run assets   # 重新生成商店截图（需要本机装有 Chrome）
 ├── popup.html / .css / .js    # 扩展弹窗
 ├── icons/                     # 16 / 32 / 48 / 128 图标
 ├── tests/                     # 无第三方依赖的离线测试
-├── scripts/                   # 打包与商店素材生成
+├── scripts/                   # 打包、商店素材与 ts2mp4 转封装脚本
 ├── store/                     # 商店截图与提审文案
 ├── PRIVACY.md                 # 隐私政策
 ├── PUBLISHING.md              # 发布到 Chrome 应用商店的步骤

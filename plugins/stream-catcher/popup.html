@@ -20,8 +20,8 @@
       <div class="row">
         <label for="codec">编码</label>
         <select id="codec">
-          <option value="mp4">MP4 · H.264（兼容优先）</option>
-          <option value="vp9" selected>WebM · VP9（体积优先）</option>
+          <option value="mp4" selected>MP4 · H.264（双击即播，推荐）</option>
+          <option value="vp9">WebM · VP9（体积更小）</option>
           <option value="vp8">WebM · VP8（稳定优先）</option>
         </select>
       </div>
@@ -36,7 +36,7 @@
       </div>
       <button id="toggle" type="button" class="primary">开始录制</button>
       <div id="status" class="status" role="status" aria-live="polite">尚未开始录制</div>
-      <p class="hint">边播放边录制，停止后保存为单个文件。适合 HLS、DASH 和浏览器可播放的其他分片流。</p>
+      <p class="hint">边播放边录制，停止后保存为单个文件。MP4 可直接双击播放；macOS 若提示“无法验证”，用 VLC 打开即可，文件本身没有损坏。</p>
     </section>
 
     <section class="card" aria-labelledby="urlTitle">

@@ -75,7 +75,11 @@ function popupHarness() {
   );
 }
 
-function frameHtml({ eyebrow, title, points, shot, bg, accent }) {
+function frameHtml({ eyebrow, title, points, shot, shotHeight, bg, accent }) {
+  const CARD_H = 716;
+  const scale = Math.min(1, CARD_H / shotHeight);
+  const cardW = Math.round(380 * scale);
+  const cardH = Math.round(shotHeight * scale);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -145,15 +149,15 @@ function frameHtml({ eyebrow, title, points, shot, bg, accent }) {
     position: relative;
     z-index: 1;
     flex: 0 0 auto;
-    width: 358px;
-    height: 716px;
+    width: ${cardW}px;
+    height: ${cardH}px;
     overflow: hidden;
     border-radius: 18px;
     background: #fff;
     box-shadow: 0 34px 70px -28px rgba(15, 23, 42, .38), 0 4px 12px rgba(15, 23, 42, .08);
     border: 1px solid rgba(15, 23, 42, .07);
   }
-  .shot img { display: block; width: 380px; height: auto; transform: scale(.9421); transform-origin: top left; }
+  .shot img { display: block; width: 380px; height: auto; transform: scale(${scale}); transform-origin: top left; }
   .foot {
     position: absolute;
     left: 84px;
@@ -232,6 +236,33 @@ function shoot(file, width, height, out, scale = 1) {
   );
 }
 
+function measureHeight(file, width) {
+  // 让页面自己把 body 实际高度写进 title，再读回来，避免猜高度裁切内容
+  const title = execFileSync(
+    CHROME,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--hide-scrollbars',
+      '--no-first-run',
+      '--allow-file-access-from-files',
+      '--virtual-time-budget=4000',
+      '--window-size=' + width + ',900',
+      '--dump-dom',
+      'file://' + file
+    ],
+    { encoding: 'utf8' }
+  ).match(/<title>h=(\d+)<\/title>/);
+  if (!title) throw new Error('无法测量弹窗高度：' + file);
+  return Number(title[1]);
+}
+
+function pngHeight(file) {
+  // 直接读 IHDR，避免引入图像库
+  const buf = readFileSync(file);
+  return buf.readUInt32BE(20); // IHDR: 16=width, 20=height
+}
+
 const work = mkdtempSync(path.join(tmpdir(), 'sc-store-'));
 mkdirSync(OUT_DIR, { recursive: true });
 
@@ -243,11 +274,22 @@ cpSync(path.join(PLUGIN_DIR, 'icons'), path.join(work, 'icons'), { recursive: tr
 writeFileSync(path.join(work, '__stub.js'), STUB);
 writeFileSync(path.join(work, 'popup.html'), popupHarness());
 
+// 测量用页面：渲染完成后把真实高度写进 title
+const measurePage = path.join(work, 'popup-measure.html');
+writeFileSync(
+  measurePage,
+  popupHarness().replace(
+    '</body>',
+    '<script>setTimeout(() => { document.title = "h=" + document.body.scrollHeight; }, 1200);</script>\n</body>'
+  )
+);
+
 const shots = {};
 for (const variant of ['idle', 'record']) {
   const out = path.join(work, `popup-${variant}.png`);
-  shoot(`${path.join(work, 'popup.html')}#${variant}`, 380, 760, out, 2);
-  shots[variant] = out;
+  const h = measureHeight(`${measurePage}#${variant}`, 380);
+  shoot(`${path.join(work, 'popup.html')}#${variant}`, 380, h, out, 2);
+  shots[variant] = { path: out, cssHeight: pngHeight(out) / 2 };
 }
 
 // 商店截图 1280x800
@@ -261,7 +303,8 @@ const pages = [
       'm3u8 分片按序下载，自动合并成一个文件',
       '也可粘贴播放页或直链，一键交给扩展处理'
     ],
-    shot: shots.idle,
+    shot: shots.idle.path,
+    shotHeight: shots.idle.cssHeight,
     bg: 'linear-gradient(150deg, #f8fafc 0%, #eef2ff 58%, #e0e7ff 100%)',
     accent: 'rgba(37, 99, 235, .1)'
   },
@@ -274,7 +317,8 @@ const pages = [
       '进度与已录体积实时可见，最长不限时长',
       '文件名自动带标题、清晰度与时间戳，直接可用'
     ],
-    shot: shots.record,
+    shot: shots.record.path,
+    shotHeight: shots.record.cssHeight,
     bg: 'linear-gradient(150deg, #f8fafc 0%, #f1f5ff 58%, #e5ecff 100%)',
     accent: 'rgba(37, 99, 235, .1)'
   }
