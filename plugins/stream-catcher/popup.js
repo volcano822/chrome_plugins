@@ -176,9 +176,7 @@ function renderLicense(lic) {
   if (lic.state === 'licensed') {
     badge.textContent = '已授权';
     badge.className = 'badge ok';
-    msg = lic.exp
-      ? '有效期至 ' + lic.exp.slice(0, 10) + (lic.orderId ? ' · 订单 ' + lic.orderId : '')
-      : '永久授权' + (lic.orderId ? ' · 订单 ' + lic.orderId : '');
+    msg = '永久授权' + (lic.orderId ? ' · 订单 ' + lic.orderId : '');
     row.classList.add('hidden');
     clear.classList.remove('hidden');
   } else if (lic.state === 'trial') {
@@ -191,9 +189,7 @@ function renderLicense(lic) {
   } else {
     badge.textContent = '未授权';
     badge.className = 'badge warn';
-    msg = lic.invalidReason
-      ? '已保存的 key 无效：' + lic.invalidReason
-      : '试用已结束，录制与合并需要 license';
+    msg = lic.invalidReason || '试用已结束，录制与合并需要 license';
     isErr = !!lic.invalidReason;
     row.classList.remove('hidden');
     clear.classList.toggle('hidden', !lic.invalidReason);

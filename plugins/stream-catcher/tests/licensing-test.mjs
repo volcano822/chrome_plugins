@@ -104,12 +104,12 @@ const forged = JSON.parse(Buffer.from(tampered[1].replace(/-/g, '+').replace(/_/
 forged.exp = '2099-12-01T00:00:00.000Z';
 const forgedKey = 'SC1.' + b64url(Buffer.from(JSON.stringify(forged), 'utf8')) + '.' + tampered[2];
 r = await lic.verifyLicense(forgedKey, PUB_B64);
-check('改过期时间后签名失效', r.ok === false && /签名无效/.test(r.reason), r.reason);
+check('改过期时间后签名失效', r.ok === false && /请输入合法的 license/.test(r.reason), r.reason);
 
-/* 4. 过期 key */
+/* 4. 带旧到期日的 key：license 已无期限，照样通过 */
 const expired = issue({ v: 1, id: 'ORD-OLD', exp: '2026-01-01T00:00:00.000Z' });
 r = await lic.verifyLicense(expired, PUB_B64);
-check('过期 key 被拒', r.ok === false && /过期/.test(r.reason), r.reason);
+check('带过期日的 key 仍然通过（无期限）', r.ok === true && r.payload.id === 'ORD-OLD', r.ok ? 'ok' : r.reason);
 
 /* 4.1 前缀大小写不敏感 */
 for (const prefix of ['sc1', 'Sc1', 'sC1']) {

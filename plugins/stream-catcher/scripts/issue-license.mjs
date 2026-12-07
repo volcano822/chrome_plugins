@@ -5,8 +5,8 @@
  *   node scripts/issue-license.mjs init
  *       生成一对 ECDSA P-256 密钥，私钥存到 ~/.stream-catcher/，并把公钥打印出来
  *
- *   node scripts/issue-license.mjs issue --id ORD20261207001 --days 365
- *       给某一单签发 key；--days 0 表示永久
+ *   node scripts/issue-license.mjs issue --id ORD20261207001
+ *       给某一单签发 key；license 无期限，--days 仅为兼容旧调用保留
  *
  *   node scripts/issue-license.mjs verify SC1.xxx.yyy
  *       校验一个 key 是否有效
@@ -64,7 +64,7 @@ function issue() {
     console.error('✗ 缺少 --id，写订单号或买家标识，用于对账');
     process.exit(1);
   }
-  const days = Number(opt('days', '365'));
+  const days = Number(opt('days', '0'));
   if (!Number.isFinite(days) || days < 0) {
     console.error('✗ --days 需要是 ≥0 的数字（0 表示永久）');
     process.exit(1);
@@ -89,7 +89,7 @@ function issue() {
   const key = body + '.' + b64url(sig);
 
   console.log('订单：' + id);
-  console.log('有效期：' + (payload.exp ? payload.exp.slice(0, 10) : '永久'));
+  console.log('有效期：永久（插件不做期限校验）');
   console.log('\n' + key + '\n');
   console.log('（直接整行复制给买家，不要换行或加空格）');
 }

@@ -83,6 +83,7 @@ const KEYS = {
 const STUB = `
 /* 测桩：把 chrome.* 换成内存实现，其余全部走线上代码 */
 window.__installAgoDays = __AGO_DAYS__;
+window.__savedKey = __SAVED_KEY__;
 
 const TEST_PUB = '__PUB__';
 const store = {};
@@ -91,6 +92,7 @@ window.__store = store;
 if (window.__installAgoDays != null) {
   store.installAt = Date.now() - window.__installAgoDays * 86400000;
 }
+if (window.__savedKey) store.licenseKey = window.__savedKey;
 
 function pick(keys) {
   const out = {};
@@ -158,12 +160,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const out = { first: null, later: null, afterClear: null, error: null };
   try {
     await sleep(150); // 让首帧 render 完成
-    const input = document.querySelector('#licInput');
-    input.value = CASE.key;
-    input.dispatchEvent(new Event('input'));
-    document.querySelector('#licGo').click();
-    await sleep(400);
-    out.first = snap();
+    if (CASE.noClick) {
+      await sleep(400);
+      out.first = snap();
+    } else {
+      const input = document.querySelector('#licInput');
+      input.value = CASE.key;
+      input.dispatchEvent(new Event('input'));
+      document.querySelector('#licGo').click();
+      await sleep(400);
+      out.first = snap();
+    }
 
     // 关键：等过至少 3 次 800ms 轮询，看提示会不会被刷掉
     await sleep(2600);
@@ -183,7 +190,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------------- 单个用例 ---------------- */
 
-function runCase(name, { key = '', agoDays = 0, clearAfter = false }) {
+function runCase(name, { key = '', agoDays = 0, clearAfter = false, savedKey = null, noClick = false }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'sc-ui-'));
   const html = readFileSync(path.join(PLUGIN_DIR, 'popup.html'), 'utf8');
 
@@ -193,11 +200,13 @@ function runCase(name, { key = '', agoDays = 0, clearAfter = false }) {
 
   writeFileSync(
     path.join(dir, 'stub.js'),
-    STUB.replace('__PUB__', GOOD.pub).replace('__AGO_DAYS__', String(agoDays))
+    STUB.replace('__PUB__', GOOD.pub)
+      .replace('__AGO_DAYS__', String(agoDays))
+      .replace('__SAVED_KEY__', JSON.stringify(savedKey))
   );
   writeFileSync(
     path.join(dir, 'harness.js'),
-    HARNESS.replace('__CASE__', JSON.stringify({ key, clearAfter }))
+    HARNESS.replace('__CASE__', JSON.stringify({ key, clearAfter, noClick }))
   );
 
   const pageHtml = html
@@ -294,30 +303,30 @@ function brief(r) {
 /* 3. 篡改签名 */
 {
   const r = runCase('篡改', { key: KEYS.tampered });
-  check('篡改 key 被拒（签名无效）', /签名无效/.test(r.later.text || ''), brief(r.later));
-  check('篡改提示在轮询后仍在', /签名无效/.test(r.later.text || '') && r.later.isErr === true);
+  check('篡改 key 被拒', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
+  check('篡改提示在轮询后仍在', /请输入合法的 license/.test(r.later.text || '') && r.later.isErr === true);
   check('篡改后仍是未授权 / 试用', r.later.badge === '未授权' || r.later.badge === '试用中', 'badge=' + r.later.badge);
-  check('篡改后 key 未被保存', !/有效期至/.test(r.later.text || ''));
+  check('篡改后 key 未被保存', !/永久授权/.test(r.later.text || ''));
 }
 
 /* 4. 别人签发的 key（公钥不匹配） */
 {
   const r = runCase('他人签发', { key: KEYS.foreign });
-  check('他人签发的 key 被拒', /签名无效/.test(r.later.text || ''), brief(r.later));
+  check('他人签发的 key 被拒', /请输入合法的 license/.test(r.later.text || ''), brief(r.later));
 }
 
-/* 5. 过期 key */
+/* 5. 带旧到期日的 key：license 无期限，应直接激活 */
 {
-  const r = runCase('过期', { key: KEYS.expired });
-  check('过期 key 被拒并说明日期', /过期/.test(r.later.text || ''), brief(r.later));
-  check('过期提示扛住轮询', /过期/.test(r.later.text || '') && r.later.isErr === true);
+  const r = runCase('旧到期日', { key: KEYS.expired });
+  check('带旧到期日的 key 仍可激活', r.later.badge === '已授权', brief(r.later));
+  check('显示永久授权而不是有效期', /永久授权/.test(r.later.text || ''), brief(r.later));
 }
 
 /* 6. 有效 key：正向 */
 {
   const r = runCase('有效', { key: KEYS.valid });
   check('有效 key 激活成功', r.later.badge === '已授权', brief(r.later));
-  check('显示有效期与订单号', /有效期至/.test(r.later.text || '') && /ORD-UI-OK/.test(r.later.text || ''));
+  check('显示永久授权与订单号', /永久授权/.test(r.later.text || '') && /ORD-UI-OK/.test(r.later.text || ''));
   check('激活后输入框收起', r.later.rowHidden === true);
   check('激活后不再显示错误态', r.later.isErr === false);
 }
@@ -360,10 +369,19 @@ function brief(r) {
   check('清除后输入框重新出现', r.afterClear && r.afterClear.rowHidden === false);
 }
 
-/* 10. 试用已过期且无 key */
+/* 10. 试用已过期且无 key：什么都不点，只看首帧 */
 {
-  const r = runCase('试用过期', { key: '', agoDays: 9 });
+  const r = runCase('试用过期', { agoDays: 9, noClick: true });
   check('试用过期显示未授权', r.later.badge === '未授权', brief(r.later));
+  check('试用过期不报错，给出购买提示', /试用已结束/.test(r.later.text || '') && r.later.isErr === false, brief(r.later));
+}
+
+/* 10.1 存着一把无效 key 且试用已过期：提示必须是统一那一句 */
+{
+  const r = runCase('已存无效key', { agoDays: 9, savedKey: 'SC1.xx.yy', noClick: true });
+  check('已存无效 key 显示未授权', r.later.badge === '未授权', brief(r.later));
+  check('已存无效 key 提示统一为一句', (r.later.text || '').trim() === '请输入合法的 license', brief(r.later));
+  check('已存无效 key 时提示是红色', r.later.isErr === true);
 }
 
 console.log('');

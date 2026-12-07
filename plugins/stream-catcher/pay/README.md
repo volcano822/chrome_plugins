@@ -4,11 +4,10 @@
 
 ## 1. 替换收款码
 
-把 `wechat.png`、`alipay.png` 换成你自己的收款二维码，尺寸 320×320 或更大，正方形。
+页面只支持微信收款，只要一张 `wechat.png`（当前就是本人的个人收款码截图，裁成正方形）。
 
 ```bash
-cp ~/你的微信商户码.png plugins/stream-catcher/pay/wechat.png
-cp ~/你的支付宝商户码.png plugins/stream-catcher/pay/alipay.png
+cp ~/新的微信收款码.png plugins/stream-catcher/pay/wechat.png
 ```
 
 **务必用商户码，不要用个人收款码。** 央行《关于加强支付受理终端及相关业务管理的通知》明确个人静态收款码不得用于经营收款，卖软件属于经营行为。
@@ -18,7 +17,7 @@ cp ~/你的支付宝商户码.png plugins/stream-catcher/pay/alipay.png
 `index.html` 里的邮箱、价格、交付时效按实际情况改，至少改这三处：
 
 - `mailto:` 后面收付款截图的那个邮箱
-- `¥39` / `¥99` 两个价格
+- `¥1` 这个价格（在 `index.html` 里改两处文字）
 - 「24 小时内」这句交付承诺
 
 ## 3. 托管（已启用）
@@ -35,12 +34,12 @@ https://volcano822.github.io/chrome_plugins/
 const LIC_BUY_URL = 'https://volcano822.github.io/chrome_plugins/';
 ```
 
-`gh-pages` 分支是独立的孤立分支，只放 `index.html`、`wechat.png`、`alipay.png` 三个文件。改完 `pay/` 里的内容要同步一次：
+`gh-pages` 分支是独立的孤立分支，只放 `index.html` 和 `wechat.png` 两个文件。改完 `pay/` 里的内容要同步一次：
 
 ```bash
 git worktree add --detach /tmp/ghpages origin/gh-pages
 cd /tmp/ghpages
-cp ~/opc/chrome/plugins/stream-catcher/pay/{index.html,wechat.png,alipay.png} .
+cp ~/opc/chrome/plugins/stream-catcher/pay/{index.html,wechat.png} .
 git commit -am "docs: update purchase page" && git push origin HEAD:gh-pages
 cd - && git worktree remove /tmp/ghpages
 ```

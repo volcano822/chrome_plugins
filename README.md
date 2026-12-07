@@ -9,7 +9,7 @@
 
 | 插件 | 说明 | 目录 | 授权 |
 | --- | --- | --- | --- |
-| [Stream Catcher](plugins/stream-catcher/README.md) | 录制当前标签页，或下载并合并有权保存的 HLS 视频流 | [`plugins/stream-catcher`](plugins/stream-catcher/) | 免费试用 7 天，之后录制与合并需 license（年付 ¥39 / 买断 ¥99）；检测与复制地址永久免费 |
+| [Stream Catcher](plugins/stream-catcher/README.md) | 录制当前标签页，或下载并合并有权保存的 HLS 视频流 | [`plugins/stream-catcher`](plugins/stream-catcher/) | 免费试用 7 天，之后录制与合并需 license（¥1 买断，永久有效）；检测与复制地址永久免费 |
 
 **关于付费：** 源码全部公开（MIT），付费买的是打包好的成品与后续维护，不是源码访问权。授权为离线签名校验，不联网、不上报。如果你愿意自己加载源码使用，同样可以——这不影响本仓库的开源许可。
 

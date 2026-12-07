@@ -3,7 +3,7 @@
 const LIC_PREFIX = 'SC1';
 const LIC_TRIAL_DAYS = 7;
 
-/* 结构不合法（格式、编码、长度、前缀）统一成这一句，不把内部细节抛给用户 */
+/* 校验失败统一用这一句，不把内部细节抛给用户 */
 const LIC_BAD_KEY = '请输入合法的 license';
 
 /* 公钥（SPKI, base64）。私钥保存在本机 ~/.stream-catcher/，绝不入库。 */
@@ -81,22 +81,14 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   } catch (_) {
     good = false;
   }
-  if (!good) return { ok: false, reason: '签名无效，key 可能被改过' };
-
-  if (payload.exp) {
-    const exp = Date.parse(payload.exp);
-    if (!Number.isFinite(exp)) return { ok: false, reason: LIC_BAD_KEY, payload };
-    if (Date.now() > exp) {
-      return { ok: false, reason: 'key 已于 ' + payload.exp.slice(0, 10) + ' 过期', payload };
-    }
-  }
+  if (!good) return { ok: false, reason: LIC_BAD_KEY };
 
   return { ok: true, payload };
 }
 
 /**
  * 当前授权状态：
- *   licensed —— 已授权（可能带到期日）
+ *   licensed —— 已授权（无期限）
  *   trial    —— 试用中，remaining 为剩余天数
  *   expired  —— 试用结束且没有有效 key
  */
@@ -115,7 +107,6 @@ async function getLicenseStatus(publicKeyB64 = LIC_PUBLIC_KEY_B64) {
       return {
         state: 'licensed',
         key: store.licenseKey,
-        exp: v.payload.exp || null,
         orderId: v.payload.id || null
       };
     }
@@ -156,7 +147,7 @@ async function activateLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   const v = await verifyLicense(key, publicKeyB64);
   if (!v.ok) return { ok: false, error: v.reason };
   await chrome.storage.local.set({ licenseKey: normalizeLicenseKey(key) });
-  return { ok: true, exp: v.payload.exp || null, orderId: v.payload.id || null };
+  return { ok: true, orderId: v.payload.id || null };
 }
 
 async function clearLicense() {
