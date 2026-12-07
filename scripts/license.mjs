@@ -101,11 +101,49 @@ function readMeta(name) {
   }
 }
 
-/** 插件固定前缀：命令行 > 注册表 > 上次 init 记录 > 默认 */
+/** 已登记/已生成过密钥的插件当前用的前缀，用来查重 */
+function allPrefixes(name) {
+  const out = new Map();
+  for (const other of knownPlugins()) {
+    if (other === name) continue;
+    const p = String(pluginConfig(other).prefix || readMeta(other).prefix || '').toUpperCase();
+    if (p) out.set(p, other);
+  }
+  return out;
+}
+
+/** 前缀校验：2–4 位大写字母或数字，且不能和别的插件撞 */
+function validatePrefix(name, prefix) {
+  const p = String(prefix || '').toUpperCase();
+  if (!/^[A-Z0-9]{2,4}$/.test(p)) {
+    console.error('✗ 前缀「' + prefix + '」不合法：要求 2–4 位大写字母或数字，例如 SC1、AB2');
+    process.exit(1);
+  }
+  const owner = allPrefixes(name).get(p);
+  if (owner) {
+    console.error('✗ 前缀「' + p + '」已被插件 ' + owner + ' 使用，换一个，否则用户粘错 key 时提示会说不清');
+    process.exit(1);
+  }
+  return p;
+}
+
+/**
+ * 读插件当前生效的前缀：命令行 > 注册表 > 上次 init 记录。
+ * 不再回落到默认 SC1 —— 那是 stream-catcher 的，静默复用会让人以为 key 通用。
+ */
 function pluginPrefix(name) {
-  return String(
-    args.prefix || pluginConfig(name).prefix || readMeta(name).prefix || LIC_DEFAULT_PREFIX
-  ).toUpperCase();
+  const p = String(args.prefix || pluginConfig(name).prefix || readMeta(name).prefix || '').toUpperCase();
+  if (!p) {
+    console.error('✗ 插件 ' + name + ' 还没有配置前缀（' + LIC_DEFAULT_PREFIX + ' 是 stream-catcher 专用的）');
+    console.error('  在 licenses.json 里给它加 "prefix"，或命令里加 --prefix <你自己的前缀>');
+    process.exit(1);
+  }
+  return p;
+}
+
+/** 宽松版前缀：拿不到就返回空串，供批量扫描用（不中断进程） */
+function softPrefix(name) {
+  return String(args.prefix || pluginConfig(name).prefix || readMeta(name).prefix || '').toUpperCase();
 }
 
 /* 同一个东西的旧名字，保留调用点可读性 */
@@ -133,6 +171,18 @@ function requirePriv(name) {
 
 async function cmdInit() {
   const name = requirePlugin();
+
+  // 模板里 init 用 prefixFor 的地方已换成显式取值：新插件必须先有前缀
+  const configured =
+    String(args.prefix || pluginConfig(name).prefix || readMeta(name).prefix || '').trim();
+  if (!configured) {
+    console.error('✗ 给新插件生成密钥时请显式指定前缀，例如：');
+    console.error('  node scripts/license.mjs init --plugin ' + name + ' --prefix AB2');
+    console.error('  （' + LIC_DEFAULT_PREFIX + ' 已被 stream-catcher 占用，不能复用）');
+    process.exit(1);
+  }
+  const prefix = validatePrefix(name, configured);
+
   const dir = keyringDir(name);
   const priv = privPath(name);
   const pub = pubPath(name);
@@ -165,7 +215,7 @@ async function cmdInit() {
     JSON.stringify(
       {
         plugin: name,
-        prefix: prefixFor(name),
+        prefix,
         algorithm: 'ECDSA P-256 / SHA-256',
         createdAt: new Date().toISOString()
       },
@@ -178,7 +228,7 @@ async function cmdInit() {
   console.log('插件：' + name);
   console.log('私钥：' + priv + '（600，绝不入库）');
   console.log('公钥：' + pub);
-  console.log('前缀：' + prefixFor(name));
+  console.log('前缀：' + prefix);
   console.log('\n把下面这串填进插件的公钥常量（LIC_PUBLIC_KEY_B64）：\n');
   console.log(pubB64 + '\n');
 }
@@ -249,7 +299,10 @@ async function guessOwner(key) {
       pubB64 = await licPublicKeyB64FromPrivate(readFileSync(priv, 'utf8'));
     }
     if (!pubB64) continue;
-    const v = await licVerifyKey(key, pubB64, pluginPrefix(name));
+    const p = softPrefix(name);
+    // 没有前缀配置的插件跳过，不要让自动识别把进程带走
+    if (!p) continue;
+    const v = await licVerifyKey(key, pubB64, p);
     if (v.ok) hits.push(name);
   }
   return hits;
@@ -312,6 +365,19 @@ function cmdList() {
 /** 检查三处是否一致：私钥推出的公钥、公钥文件、插件代码里内嵌的公钥 */
 async function cmdCheck() {
   let bad = 0;
+
+  // 前缀查重：撞车不会导致验签串（钥匙不同），但会让用户粘错时提示含糊
+  const seen = new Map();
+  for (const name of knownPlugins()) {
+    const p = String(pluginConfig(name).prefix || readMeta(name).prefix || '').toUpperCase();
+    if (!p) continue;
+    if (seen.has(p)) {
+      bad++;
+      console.log('FAIL  前缀 ' + p + ' 被 ' + seen.get(p) + ' 与 ' + name + ' 同时使用');
+    } else {
+      seen.set(p, name);
+    }
+  }
   for (const name of Object.keys(registry)) {
     const cfg = pluginConfig(name);
     const priv = privPath(name);

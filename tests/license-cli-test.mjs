@@ -50,6 +50,24 @@ function check(name, cond, detail = '') {
 }
 
 try {
+  /* 0. 前缀必须显式给，且不能复用别人的 */
+  const noPrefix = run(['init', '--plugin', 'gamma']);
+  check('不给前缀时拒绝初始化', noPrefix.code !== 0 && /显式指定前缀/.test(noPrefix.out), noPrefix.out.split('\n')[0]);
+
+  const badPrefix = run(['init', '--plugin', 'gamma', '--prefix', 'TOOLONG']);
+  check('前缀格式不合法被拒', badPrefix.code !== 0 && /不合法/.test(badPrefix.out));
+
+  const stealSc1 = run(['init', '--plugin', 'gamma', '--prefix', 'sc1']);
+  check('复用 SC1 被拒（stream-catcher 专用）', stealSc1.code !== 0 && /已被插件 stream-catcher/.test(stealSc1.out), stealSc1.out.split('\n')[0]);
+
+  // 极端情况：有私钥、但 meta 丢了也没在注册表登记 → 不能猜前缀，必须报错
+  const g = run(['init', '--plugin', 'gamma', '--prefix', 'G1']);
+  check('gamma 用合法前缀能初始化', g.code === 0);
+  rmSync(path.join(home, '.chrome-plugins/gamma/license.json'));
+  const noMeta = run(['issue', '--plugin', 'gamma', '--id', 'X-1']);
+  check('有私钥但没有前缀配置时拒绝签发', noMeta.code !== 0 && /前缀/.test(noMeta.out), noMeta.out.split('\n')[0]);
+  check('显式给 --prefix 后又能签发', run(['issue', '--plugin', 'gamma', '--prefix', 'G1', '--id', 'X-2']).code === 0);
+
   /* 1. 给两个插件各自初始化密钥 */
   const a = run(['init', '--plugin', 'alpha', '--prefix', 'A1']);
   check('alpha 初始化成功', a.code === 0 && /私钥：/.test(a.out), a.out.split('\n')[0]);
@@ -64,6 +82,10 @@ try {
   const pubA = (run(['pubkey', '--plugin', 'alpha']).out || '').trim();
   const pubB = (run(['pubkey', '--plugin', 'beta']).out || '').trim();
   check('两个插件公钥不同（密钥隔离）', pubA && pubB && pubA !== pubB);
+
+  /* 1.1 两个插件之间也不能撞前缀 */
+  const dup = run(['init', '--plugin', 'beta2', '--prefix', 'A1']);
+  check('插件间前缀重复被拒', dup.code !== 0 && /已被插件 alpha/.test(dup.out), dup.out.split('\n')[0]);
 
   /* 2. 重复初始化要被挡住，避免覆盖掉能签发的私钥 */
   const again = run(['init', '--plugin', 'alpha', '--prefix', 'A1']);

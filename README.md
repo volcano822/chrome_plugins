@@ -85,7 +85,7 @@ CI 用 `npm run lic:check` 检查生成物没有漂移。
 
 ```bash
 npm run lic -- list                                   # 有哪些插件、前缀、密钥在哪儿
-npm run lic -- init  --plugin <插件名> --prefix AB1    # 给新插件生成密钥对
+npm run lic -- init  --plugin <插件名> --prefix AB2    # 新插件必须显式给前缀
 npm run lic -- pubkey --plugin <插件名>                # 打印要填进代码的公钥
 npm run lic -- issue --plugin <插件名> --id <订单号>    # 签发（永久，无到期日）
 npm run lic -- verify [--plugin <插件名>] <key>        # 验签；不指定插件会自动认归属
@@ -101,7 +101,9 @@ npm run lic -- check                                  # 私钥 / 公钥文件 / 
 2. 在 `licenses.json` 登记 `prefix` 与 `publicKeySource`（公钥所在文件）。
 3. 插件里 `<script src="licensing-core.js">`（Service Worker 用 `importScripts`）**先**加载核心，再加载自己的 `licensing.js`。
 
-前缀是每个插件自己的（例如 `SC1`、`AB1`），A 插件的 key 粘到 B 插件里会直接判为非法。
+前缀是每个插件自己的（`SC1` 已被 stream-catcher 占用，新插件要选别的，例如 `AB2`）：
+`init` 不给前缀会直接报错，复用别人的前缀也会被拒，`npm run lic -- check` 还会再查一遍是否撞车。
+A 插件的 key 粘到 B 插件里会判为非法——真正的隔离靠钥匙对，前缀只是第一道提示。
 
 ## 新增插件
 
