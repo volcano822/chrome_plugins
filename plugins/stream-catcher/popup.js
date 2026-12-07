@@ -168,7 +168,8 @@ function renderLicense(lic) {
     badge.textContent = '试用中';
     badge.className = 'badge';
     text.textContent = '试用剩余 ' + lic.remaining + ' 天，功能不受限制';
-    row.classList.add('hidden');
+    // 试用期内也要能激活：买了 key 随时粘进来，不用等试用结束
+    row.classList.remove('hidden');
     clear.classList.add('hidden');
   } else {
     badge.textContent = '未授权';
