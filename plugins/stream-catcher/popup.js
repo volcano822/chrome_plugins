@@ -431,10 +431,11 @@ async function captureUrl() {
   try {
     // 单条且不是 m3u8：仍走「读播放页 → 列候选」的老路径
     if (single && !/\.m3u8(\?|#|$)/i.test(single)) {
+      msg.textContent = '正在解析页面；找不到地址会自动在后台打开该页嗅探（最多 15 秒）…';
       const r = await send({ type: 'captureUrl', url: single });
       if (!r || r.ok === false) throw new Error((r && r.error) || '处理失败');
       if (r.kind === 'merge') {
-        msg.textContent = '已加入队列，稍后开始合并';
+        msg.textContent = r.via === 'sniff' ? '已从页面嗅探到流地址，已加入队列' : '已加入队列，稍后开始合并';
         sigs.candidates = '';
         renderList(listBox, r.candidates || [], 'candidates', msg, '');
         $('#urlInput').value = '';

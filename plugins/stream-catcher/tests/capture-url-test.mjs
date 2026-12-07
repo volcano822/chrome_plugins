@@ -6,11 +6,13 @@ const ROOT = new URL('../', import.meta.url);
 const src = fs.readFileSync(new URL('background.js', ROOT), 'utf8');
 const namingSrc = fs.readFileSync(new URL('naming.js', ROOT), 'utf8');
 
-const log = { merge: [], download: [], msgListeners: [] };
+const log = { merge: [], download: [], msgListeners: [], created: [], removed: [], updated: [] };
 const PAGE = 'https://media.example/watch/episode-8.html';
 const STREAM = 'https://cdn.example/media/episode-8/index.m3u8';
 
 const pages = new Map([
+  ['https://media.example/dynamic/1.html', `<html><head><title>动态加载示例</title></head><body><div id="player"></div></body></html>`],
+  ["https://media.example/dynamic/2.html", `<html><head><title>动态加载示例2</title></head><body></body></html>`],
   [PAGE, `<html><head><title>示例剧集 第08集完整版免费在线观看-示例影视</title></head>
     <script>window.player={"url":"${STREAM.replaceAll('/', '\\/')}"};</script></html>`],
   ['https://example.com/', '<html><head><title>No media</title></head></html>']
@@ -27,11 +29,18 @@ const fetchStub = async (url) => {
 
 const chrome = {
   storage: { session: { get: async () => ({}), set: async () => {} } },
-  webRequest: { onBeforeRequest: { addListener() {} } },
+  webRequest: { onBeforeRequest: { addListener(fn) { log.sniffListener = fn; } } },
   tabs: {
     onRemoved: { addListener() {} },
     query: async () => [{ id: 1, title: '示例剧集 第08集' }],
-    get: async () => ({ id: 1, title: '示例剧集 第08集' })
+    get: async () => ({ id: 1, title: '示例剧集 第08集' }),
+    create: async (opts) => {
+      log.created.push(opts);
+      if (log.onCreate) log.onCreate(opts);
+      return { id: 42, ...opts };
+    },
+    update: async (id, props) => { log.updated.push({ id, props }); return { id, ...props }; },
+    remove: async (id) => { log.removed.push(id); }
   },
   runtime: {
     onMessage: { addListener(fn) { log.msgListeners.push(fn); } },
@@ -145,6 +154,40 @@ let emptyError = '';
 try { await ctx.captureFromUrl('https://example.com/'); } catch (error) { emptyError = error.message; }
 check('无流地址给出可操作提示', /没找到|页面打开失败/.test(emptyError), emptyError.slice(0, 60));
 
+/* 7.1) HTML 里没有地址时：后台标签页嗅探 */
+{
+  log.created.length = 0;
+  log.removed.length = 0;
+  log.updated.length = 0;
+  log.merge.length = 0;
+  const SNIFFED = 'https://cdn.dynamic.example/v/1/index.m3u8?auth_key=abc';
+  let fires = 0;
+  log.onCreate = () => {
+    if (fires++) return;
+    setTimeout(() => {
+      log.sniffListener({ tabId: 42, type: 'xmlhttprequest', url: 'https://cdn.dynamic.example/v/1/seg0.ts' });
+      log.sniffListener({ tabId: 42, type: 'media', url: SNIFFED });
+    }, 60);
+  };
+  const r = await ctx.captureFromUrl('https://media.example/dynamic/1.html');
+  log.onCreate = null;
+  check('无地址时后台开标签页且不改焦点', log.created.length === 1 && log.created[0].active === false, JSON.stringify(log.created));
+  check('临时标签页建好后被静音', log.updated.some((u) => u.id === 42 && u.props.muted === true), JSON.stringify(log.updated));
+  check('从页面网络请求里捞到 m3u8 并开始合并', r.kind === 'merge' && r.via === 'sniff' && log.merge[0] === SNIFFED, JSON.stringify({ kind: r.kind, via: r.via, merged: log.merge[0] }));
+  check('嗅探结束关闭临时标签页', log.removed.includes(42), log.removed.join(','));
+}
+
+/* 7.2) 嗅探超时给出可操作提示 */
+{
+  log.created.length = 0;
+  const prevTimeout = ctx.SNIFF_TIMEOUT_MS;
+  ctx.SNIFF_TIMEOUT_MS = 300;
+  let err = '';
+  try { await ctx.captureFromUrl('https://media.example/dynamic/2.html'); } catch (e) { err = e.message; }
+  ctx.SNIFF_TIMEOUT_MS = prevTimeout || 15000;
+  check('嗅探超时提示先播放再合并', /没找到 m3u8/.test(err) && /点播放|嗅探/.test(err), err.slice(0, 80));
+}
+
 /* 8) 批量解析与去重 */
 {
   const r = ctx.parseBatch('https://a.com/1.m3u8\n  https://a.com/1.m3u8  \nhttps://a.com/2.m3u8', []);
@@ -179,7 +222,7 @@ check('无流地址给出可操作提示', /没找到|页面打开失败/.test(e
   const state = await ctx.buildState(1);
   const pending = state.tasks.filter((t) => t.status === 'pending' || t.status === 'running');
   const ids = pending.map((t) => t.id);
-  check('入队：每个任务有独立 id', pending.length === 4 && new Set(ids).size === 4, ids.join(','));
+  check('入队：每个任务有独立 id', pending.length === 5 && new Set(ids).size === 5, ids.join(','));
   check('入队：任务保留各自的原始地址', pending.some((t) => t.url === 'https://a.com/other.m3u8') && pending.some((t) => t.url === 'https://a.com/dup.m3u8'), pending.map((t) => t.url).join(' | '));
 }
 

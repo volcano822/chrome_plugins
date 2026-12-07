@@ -74,6 +74,44 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
 });
 
+
+/* 有些站点的播放地址由播放器 JS 解密后再请求，HTML 里搜不到。
+   兜底：后台开一个静音标签页，让页面自己去请求，再从 webRequest 里捞 .m3u8 */
+var SNIFF_TIMEOUT_MS = 15000;
+const SNIFF_POLL_MS = 250;
+
+async function sniffPageStream(url, timeoutMs = SNIFF_TIMEOUT_MS) {
+  let tabId = null;
+  try {
+    // createProperties 不接受 muted，只能建完再静音（否则嗅探时会突然出声）
+    const tab = await chrome.tabs.create({ url, active: false });
+    tabId = tab && tab.id;
+    if (tabId != null) {
+      try { await chrome.tabs.update(tabId, { muted: true }); } catch (_) {}
+    }
+  } catch (_) {
+    return null;
+  }
+  if (tabId == null) return null;
+  // 标签页 id 会被复用，先清掉旧记录，免得把上一次的结果当成本次命中
+  sniffed.delete(tabId);
+  const started = Date.now();
+  try {
+    while (Date.now() - started < timeoutMs) {
+      const bucket = sniffed.get(tabId);
+      if (bucket) {
+        for (const item of bucket.values()) {
+          if (item.type === 'm3u8') return item.url;
+        }
+      }
+      await new Promise((r) => setTimeout(r, SNIFF_POLL_MS));
+    }
+    return null;
+  } finally {
+    try { await chrome.tabs.remove(tabId); } catch (_) {}
+  }
+}
+
 /* ---------------- offscreen 文档 ---------------- */
 
 async function ensureOffscreen() {
@@ -320,7 +358,13 @@ async function captureFromUrl(rawUrl) {
   const pageTitle = titleFromHtml(html) || titleFromUrl(url);
   const candidates = extractCandidates(url, html).map((c) => ({ ...c, title: pageTitle }));
   if (!candidates.length) {
-    throw new Error('页面里没找到 m3u8/mpd 地址（流可能由 JS 动态请求或需要登录）：先在该页播放，再用上面的嗅探列表');
+    // HTML 里没有：后台打开页面，等播放器自己去请求流地址
+    const sniffedUrl = await sniffPageStream(url);
+    if (sniffedUrl) {
+      await startMerge(sniffedUrl, pageTitle);
+      return { kind: 'merge', target: sniffedUrl, via: 'sniff', candidates };
+    }
+    throw new Error(`页面里没找到 m3u8 地址（已在后台打开该页嗅探 ${Math.max(1, Math.round(SNIFF_TIMEOUT_MS / 1000))} 秒）：若流要点击播放才加载，请在该页播放后再从上面的嗅探列表里合并`);
   }
   if (candidates.length === 1 && candidates[0].type === 'm3u8') {
     await startMerge(candidates[0].url, pageTitle);
