@@ -102,7 +102,7 @@ ffmpeg -i input.ts -c copy -bsf:a aac_adtstoasc output.mp4
 npm run license -- verify SC1.xxx.yyy   # 自检 key
 ```
 
-key 不绑定设备，换电脑重新粘贴即可。客户端校验可以被绕过，这是离线授权的固有代价——它的目的不是防破解，而是让愿意付费的人方便付费。
+key 不绑定设备，换电脑重新粘贴即可。开头的 `SC1` 大小写随意，但后面的 payload 与签名是 base64url 编码，**区分大小写**，不能整串转成大小写统一。客户端校验可以被绕过，这是离线授权的固有代价——它的目的不是防破解，而是让愿意付费的人方便付费。
 
 ## macOS 打开文件时提示“无法验证”
 

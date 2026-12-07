@@ -30,30 +30,36 @@ async function licLoadKey(b64) {
 }
 
 /**
+ * 规范化用户输入的 key：去掉首尾引号、反引号与空白。
+ * 只动首尾包裹字符，绝不动中间内容 —— payload 与签名区分大小写。
+ */
+function normalizeLicenseKey(key) {
+  return String(key || '')
+    .replace(/^["'`\u201c\u201d\u2018\u2019\s]+|["'`\u201c\u201d\u2018\u2019\s]+$/g, '')
+    .trim();
+}
+
+/**
  * 校验一个 license key。
  * 返回 { ok, payload } 或 { ok:false, reason }
  */
 async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
-  // 从邮件、聊天、文档里复制时常会把引号、反引号、换行一起带进来，先剥掉
-  const raw = String(key || '')
-    .replace(/^["'`\u201c\u201d\u2018\u2019\s]+|["'`\u201c\u201d\u2018\u2019\s]+$/g, '')
-    .trim();
+  const raw = normalizeLicenseKey(key);
   if (!raw) return { ok: false, reason: '请输入 license key' };
 
   const parts = raw.split('.');
   if (parts.length !== 3) {
     return { ok: false, reason: '格式不对，应形如 SC1.xxx.yyy' };
   }
-  if (parts[0] !== LIC_PREFIX) {
-    // 前缀错了要说清楚错在哪，别一律「格式不对」
-    if (parts[0].toUpperCase() === LIC_PREFIX) {
-      return { ok: false, reason: '前缀要写成大写 SC1' };
-    }
+  // 前缀大小写不敏感（sc1 / Sc1 / sC1 都收），内部统一按 SC1 参与验签；
+  // payload 和签名是 base64url，本身区分大小写，不能一起转。
+  if (parts[0].toUpperCase() !== LIC_PREFIX) {
     if (/^S[CI1][1Il|]$/i.test(parts[0])) {
       return { ok: false, reason: '前缀是 S-C-数字1，不是字母 I 或 l' };
     }
     return { ok: false, reason: '格式不对，应形如 SC1.xxx.yyy' };
   }
+  const prefix = LIC_PREFIX;
 
   let payload;
   try {
@@ -70,7 +76,7 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
     if (sig.length !== 64) {
       return { ok: false, reason: 'key 不完整，请整段重新复制' };
     }
-    const data = new TextEncoder().encode(parts[0] + '.' + parts[1]);
+    const data = new TextEncoder().encode(prefix + '.' + parts[1]);
     good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, sig, data);
   } catch (_) {
     good = false;
@@ -149,7 +155,7 @@ async function requireLicense(publicKeyB64 = LIC_PUBLIC_KEY_B64) {
 async function activateLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   const v = await verifyLicense(key, publicKeyB64);
   if (!v.ok) return { ok: false, error: v.reason };
-  await chrome.storage.local.set({ licenseKey: String(key).trim() });
+  await chrome.storage.local.set({ licenseKey: normalizeLicenseKey(key) });
   return { ok: true, exp: v.payload.exp || null, orderId: v.payload.id || null };
 }
 

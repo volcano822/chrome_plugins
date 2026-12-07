@@ -111,6 +111,26 @@ const expired = issue({ v: 1, id: 'ORD-OLD', exp: '2026-01-01T00:00:00.000Z' });
 r = await lic.verifyLicense(expired, PUB_B64);
 check('过期 key 被拒', r.ok === false && /过期/.test(r.reason), r.reason);
 
+/* 4.1 前缀大小写不敏感 */
+for (const prefix of ['sc1', 'Sc1', 'sC1']) {
+  r = await lic.verifyLicense(prefix + goodKey.slice(3), PUB_B64);
+  check('前缀写 ' + prefix + ' 也能通过', r.ok === true && r.payload.id === 'ORD-TEST-1', r.ok ? 'ok' : r.reason);
+}
+
+/* 4.2 但 key 内容仍然大小写敏感 —— 不能整串转大小写 */
+{
+  const parts = goodKey.split('.');
+  r = await lic.verifyLicense('SC1.' + parts[1].toLowerCase() + '.' + parts[2], PUB_B64);
+  check('payload 被转小写后失败', r.ok === false, r.reason);
+
+  r = await lic.verifyLicense('SC1.' + parts[1] + '.' + parts[2].toUpperCase(), PUB_B64);
+  check('签名被转大写后失败', r.ok === false, r.reason);
+}
+
+/* 4.3 首尾引号与空白 */
+r = await lic.verifyLicense('  "' + goodKey + '"\n', PUB_B64);
+check('首尾带引号空白仍通过', r.ok === true, r.ok ? 'ok' : r.reason);
+
 /* 5. 格式错误 */
 r = await lic.verifyLicense('NOT-A-KEY', PUB_B64);
 check('格式错误给出提示', r.ok === false && /格式/.test(r.reason), r.reason);

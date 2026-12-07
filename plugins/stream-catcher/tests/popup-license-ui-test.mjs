@@ -271,11 +271,11 @@ function brief(r) {
   check('乱码提示是红色错误态', r.later.isErr === true);
 }
 
-/* 2.1 小写前缀 */
+/* 2.1 小写前缀（大小写不敏感，应能激活） */
 {
-  const r = runCase('小写前缀', { key: 'sc1.xx.yy' });
-  check('小写前缀提示要大写', /大写 SC1/.test(r.later.text || ''), brief(r.later));
-  check('小写前缀不会变成已授权', r.later.badge !== '已授权');
+  const r = runCase('小写前缀', { key: 'sc1' + KEYS.valid.slice(3) });
+  check('小写前缀也能激活', r.later.badge === '已授权', brief(r.later));
+  check('小写前缀激活后显示订单号', /ORD-UI-OK/.test(r.later.text || ''), brief(r.later));
 }
 
 /* 2.2 数字 1 打成字母 I */
