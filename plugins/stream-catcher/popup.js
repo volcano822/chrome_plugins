@@ -250,6 +250,31 @@ async function clearKey() {
   }
 }
 
+/* ---------------- 合并并发设置 ---------------- */
+
+const CONC_VALUES = [1, 2, 4, 6, 8];
+
+async function initConcurrency() {
+  const sel = $('#conc');
+  if (!sel) return;
+  try {
+    const { concurrency } = await chrome.storage.local.get('concurrency');
+    const v = CONC_VALUES.includes(Number(concurrency)) ? Number(concurrency) : 4;
+    sel.value = String(v);
+  } catch (_) {
+    sel.value = '4';
+  }
+  sel.addEventListener('change', async () => {
+    const v = Number(sel.value) || 4;
+    try {
+      await chrome.storage.local.set({ concurrency: v });
+      $('#urlMsg').textContent = `合并并发已设为 ${v}（下一次合并生效）`;
+    } catch (e) {
+      $('#urlMsg').textContent = '保存失败：' + String((e && e.message) || e);
+    }
+  });
+}
+
 /* ---------------- 交互 ---------------- */
 
 async function toggle() {
@@ -335,5 +360,6 @@ $('#urlInput').addEventListener('keydown', (e) => {
 });
 
 render();
+initConcurrency();
 timer = setInterval(render, 800);
 window.addEventListener('unload', () => clearInterval(timer));

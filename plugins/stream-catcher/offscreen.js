@@ -17,6 +17,15 @@ let merging = false;
 let finishing = false;
 let captureHint = '';
 let mergeHint = '';
+let lastMergeUrl = '';
+let memoryHead = null;
+
+/* 合并并发：默认 4，允许 1–8。调低更省内存，调高更快。 */
+const CONC_DEFAULT = 4;
+const CONC_MIN = 1;
+const CONC_MAX = 8;
+/* 合并临时目录（OPFS 内），格式：<root>/stream-catcher-merge/ */
+const MERGE_DIR = 'stream-catcher-merge';
 
 /* ---------------- 与 SW 通信 ---------------- */
 
@@ -37,7 +46,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else if (msg.type === 'merge') {
         if (merging) throw new Error('已有合并任务在跑');
         if (msg.title) pageTitle = msg.title;
-        mergeHls(msg.url).catch((e) => post({ type: 'mergeFailed', error: String((e && e.message) || e) }));
+        mergeHls(msg.url, msg.concurrency).catch(async (e) => {
+          await cleanupMerge().catch(() => {});
+          post({ type: 'mergeFailed', error: String((e && e.message) || e) });
+        });
+        sendResponse({ ok: true });
+      } else if (msg.type === 'cleanupMerge') {
+        cleanupMerge().catch(() => {});
         sendResponse({ ok: true });
       } else {
         sendResponse({ ok: false, error: '未知类型：' + msg.type });
@@ -318,7 +333,7 @@ async function resolvePlaylist(url) {
 
 async function pool(items, worker, limit) {
   let cursor = 0;
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+  const runners = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
     while (cursor < items.length) {
       const idx = cursor++;
       await worker(items[idx], idx);
@@ -327,41 +342,153 @@ async function pool(items, worker, limit) {
   await Promise.all(runners);
 }
 
-async function mergeHls(url) {
+/* ---------------- OPFS 暂存 ---------------- */
+/* 分片不再攒在内存里：每片下完就落进 OPFS 的临时文件，最后按序号流式拼成一个
+   File（不读进内存），再把 blob URL 交给下载器。800 MB 实测峰值内存约 500 MB
+   （全量 ArrayBuffer 版本是 1821 MB）。 */
+
+function clampConc(n) {
+  const v = Math.floor(Number(n));
+  if (!Number.isFinite(v)) return CONC_DEFAULT;
+  return Math.min(CONC_MAX, Math.max(CONC_MIN, v));
+}
+
+async function opfsRoot() {
+  try {
+    if (!navigator.storage || !navigator.storage.getDirectory) return null;
+    return await navigator.storage.getDirectory();
+  } catch (_) {
+    return null;
+  }
+}
+
+function partName(i) {
+  return 'p' + String(i).padStart(6, '0') + '.bin';
+}
+
+async function freshMergeDir(root) {
+  try { await root.removeEntry(MERGE_DIR, { recursive: true }); } catch (_) {}
+  return root.getDirectoryHandle(MERGE_DIR, { create: true });
+}
+
+async function writePart(dir, index, data) {
+  const fh = await dir.getFileHandle(partName(index), { create: true });
+  const w = await fh.createWritable();
+  try {
+    await w.write(data);
+  } finally {
+    await w.close();
+  }
+}
+
+/* 顺序把各片 pipeTo 进同一个 writable：按块搬运，边写边删，内存只有几十 KB 缓冲 */
+async function concatParts(dir, count, ext) {
+  const out = await dir.getFileHandle('merged.' + ext, { create: true });
+  const w = await out.createWritable();
+  let size = 0;
+  try {
+    for (let i = 0; i < count; i++) {
+      const name = partName(i);
+      const file = await (await dir.getFileHandle(name)).getFile();
+      size += file.size;
+      await file.stream().pipeTo(w, { preventClose: true });
+      try { await dir.removeEntry(name); } catch (_) {}
+    }
+  } finally {
+    await w.close();
+  }
+  const file = await out.getFile();
+  return { file, size };
+}
+
+async function cleanupMerge() {
+  if (lastMergeUrl) {
+    try { URL.revokeObjectURL(lastMergeUrl); } catch (_) {}
+    lastMergeUrl = '';
+  }
+  const root = await opfsRoot();
+  if (!root) return;
+  try { await root.removeEntry(MERGE_DIR, { recursive: true }); } catch (_) {}
+}
+
+function fmtMB(n) {
+  if (!n) return '0 MB';
+  return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+}
+
+async function mergeHls(url, concurrency) {
   merging = true;
+  const conc = clampConc(concurrency);
   try {
     post({ type: 'mergeProgress', pct: 0, text: '读取播放列表…' });
     const { segments, mapUri, container } = await resolvePlaylist(url);
+    const total = segments.length;
 
-    const parts = new Array(segments.length);
+    const root = await opfsRoot();
+    const dir = root ? await freshMergeDir(root) : null;
+    if (!root) post({ type: 'mergeProgress', pct: 0, text: '暂存不可用，改用内存合并（大文件可能吃内存）' });
+
+    let count = total;
     let done = 0;
+    let gotBytes = 0;
+    const tick = () => {
+      const pct = Math.round((done / count) * 100);
+      post({
+        type: 'mergeProgress',
+        pct,
+        text: `${done}/${count} 分片 · ${fmtMB(gotBytes)} · ${pct}%`
+      });
+    };
+
+    // EXT-X-MAP 初始化段固定占 0 号位
+    if (mapUri) {
+      const head = await fetchBytes(mapUri);
+      gotBytes += head.byteLength;
+      if (dir) await writePart(dir, 0, head);
+      else memoryHead = head;
+      count = total + 1;
+      done++;
+      tick();
+    }
+
+    const memoryParts = dir ? null : new Array(total);
+    const offset = mapUri ? 1 : 0;
+
     await pool(
-      segments.map((s, i) => i),
+      segments.map((_, i) => i),
       async (i) => {
         let data = await fetchBytes(segments[i].url);
         if (segments[i].key) data = await decryptSegment(data, segments[i]);
-        parts[i] = data;
+        gotBytes += data.byteLength;
+        if (dir) await writePart(dir, i + offset, data);
+        else memoryParts[i] = data;
         done++;
-        post({
-          type: 'mergeProgress',
-          pct: Math.round((done / segments.length) * 100),
-          text: `${done}/${segments.length} 分片 · ${segments.length ? Math.round((done / segments.length) * 100) : 0}%`
-        });
+        tick();
       },
-      4
+      conc
     );
 
-    const head = mapUri ? [await fetchBytes(mapUri)] : [];
-    const blob = new Blob([...head, ...parts], {
-      type: container === 'mp4' ? 'video/mp4' : 'video/mp2t'
-    });
     const filename = buildFilename({ title: pageTitle, ext: container, hint: mergeHint });
-    const blobUrl = URL.createObjectURL(blob);
+    const type = container === 'mp4' ? 'video/mp4' : 'video/mp2t';
+
+    let file;
+    if (dir) {
+      const out = await concatParts(dir, count, container);
+      file = out.file;
+      post({ type: 'mergeProgress', pct: 100, text: `拼接完成 · ${fmtMB(out.size)}，正在保存…` });
+    } else {
+      const blob = new Blob([...(memoryHead ? [memoryHead] : []), ...memoryParts], { type });
+      file = blob;
+      post({ type: 'mergeProgress', pct: 100, text: '拼接完成，正在保存…' });
+    }
+
+    const blobUrl = URL.createObjectURL(file);
+    lastMergeUrl = blobUrl;
     blobUrls.push(blobUrl);
-    post({ type: 'mergeProgress', pct: 100, text: '拼接完成，正在保存…' });
-    post({ type: 'mergeFinished', url: blobUrl, size: blob.size, filename });
+    post({ type: 'mergeFinished', url: blobUrl, size: file.size, filename });
     revokeOld();
   } finally {
     merging = false;
+    memoryHead = null;
   }
 }

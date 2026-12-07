@@ -120,6 +120,20 @@ async function stopRecording() {
   }
 }
 
+/* 合并并发（1–8），存在 storage.local，默认 4 */
+const CONC_DEFAULT = 4;
+
+async function readConcurrency() {
+  try {
+    const { concurrency } = await chrome.storage.local.get('concurrency');
+    const v = Math.floor(Number(concurrency));
+    if (!Number.isFinite(v) || v < 1 || v > 8) return CONC_DEFAULT;
+    return v;
+  } catch (_) {
+    return CONC_DEFAULT;
+  }
+}
+
 async function startMerge(url, pageTitle) {
   await hydrated;
   const cur = state.merge || {};
@@ -139,7 +153,13 @@ async function startMerge(url, pageTitle) {
   }
   if (!title) title = titleFromUrl(url);
 
-  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'merge', url, title });
+  const res = await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'merge',
+    url,
+    title,
+    concurrency: await readConcurrency()
+  });
   if (!res || !res.ok) {
     state.merge = { running: false, pct: 0, text: '' };
     state.error = (res && res.error) || '合并启动失败';
@@ -224,14 +244,26 @@ async function captureFromUrl(rawUrl) {
 
 async function saveBlobUrl(url, filename) {
   try {
-    await chrome.downloads.download({ url, filename, saveAs: true });
-    return true;
+    const id = await chrome.downloads.download({ url, filename, saveAs: true });
+    return { ok: true, id };
   } catch (e) {
     const m = String((e && e.message) || e);
-    if (/cancel/i.test(m)) return false; // 用户在保存对话框点了取消，不算错误
+    if (/cancel/i.test(m)) return { ok: false, id: null }; // 用户在保存对话框点了取消，不算错误
     throw e;
   }
 }
+
+/* 合并产物是从 OPFS 临时文件派生出来的 blob URL：下载真正结束（完成或中断）后
+   再让 offscreen 删掉临时文件，中途不删，否则下载器读不到数据。 */
+const mergeCleanup = new Map(); // downloadId -> blobUrl
+
+chrome.downloads.onChanged.addListener((d) => {
+  if (!mergeCleanup.has(d.id)) return;
+  const state = d.state && d.state.current;
+  if (state !== 'complete' && state !== 'interrupted') return;
+  mergeCleanup.delete(d.id);
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge' }).catch(() => {});
+});
 
 /* ---------------- 状态汇总 ---------------- */
 
@@ -273,7 +305,7 @@ function fromOffscreen(msg) {
       state.recording = false;
       state.bytes = msg.size || state.bytes;
       saveBlobUrl(msg.url, msg.filename)
-        .then((ok) => { if (ok) state.lastSaved = msg.filename; })
+        .then((r) => { if (r.ok) state.lastSaved = msg.filename; })
         .catch((e) => { state.error = '保存失败：' + String((e && e.message) || e); })
         .finally(() => { persist(); });
       break;
@@ -292,12 +324,15 @@ function fromOffscreen(msg) {
     case 'mergeFinished':
       state.merge = { running: false, pct: 100, text: '合并完成，正在保存…' };
       saveBlobUrl(msg.url, msg.filename)
-        .then((ok) => {
-          state.merge.text = ok ? '已保存：' + msg.filename : '已取消保存';
-          if (ok) state.lastSaved = msg.filename;
+        .then((r) => {
+          if (r.ok && r.id != null) mergeCleanup.set(r.id, msg.url);
+          else chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge' }).catch(() => {});
+          state.merge.text = r.ok ? '已保存：' + msg.filename : '已取消保存';
+          if (r.ok) state.lastSaved = msg.filename;
         })
         .catch((e) => {
           state.merge.text = '保存失败：' + String((e && e.message) || e);
+          chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge' }).catch(() => {});
         })
         .finally(() => { persist(); });
       break;

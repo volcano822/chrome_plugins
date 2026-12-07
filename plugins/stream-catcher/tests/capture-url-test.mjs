@@ -45,7 +45,16 @@ const chrome = {
     }
   },
   offscreen: { createDocument: async () => {} },
-  downloads: { download: async (options) => { log.download.push(options); return 1; } }
+  downloads: {
+    download: async (options) => { log.download.push(options); return 1; },
+    onChanged: { addListener() {} }
+  },
+  storage: {
+    local: {
+      get: async () => ({}),
+      set: async () => {}
+    }
+  }
 };
 
 const ctx = {

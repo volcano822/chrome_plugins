@@ -41,6 +41,16 @@
 
     <section class="card" aria-labelledby="urlTitle">
       <h2 id="urlTitle">通过地址抓取</h2>
+      <div class="row">
+        <label for="conc">合并并发</label>
+        <select id="conc">
+          <option value="1">1 · 最省内存</option>
+          <option value="2">2</option>
+          <option value="4" selected>4 · 默认</option>
+          <option value="6">6</option>
+          <option value="8">8 · 最快</option>
+        </select>
+      </div>
       <div class="input-row">
         <label class="sr-only" for="urlInput">视频播放列表、播放页或媒体直链</label>
         <input id="urlInput" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="粘贴 m3u8、播放页或媒体直链">
@@ -52,7 +62,7 @@
         <div class="bar" role="progressbar" aria-label="分片合并进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div>
         <div id="mergeText" class="status" role="status" aria-live="polite"></div>
       </div>
-      <p class="hint">m3u8 自动下载并合并分片；播放页会尝试解析流地址；mp4、ts 等直链直接交给浏览器下载。</p>
+      <p class="hint">m3u8 自动下载并合并分片；播放页会尝试解析流地址；mp4、ts 等直链直接交给浏览器下载。分片先落到临时目录再合成，内存占用与文件大小无关；并发越高越快，也越吃带宽。</p>
     </section>
 
     <section class="card" id="licCard" aria-labelledby="licTitle">
