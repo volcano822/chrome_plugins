@@ -5,6 +5,20 @@ const $ = (sel) => document.querySelector(sel);
 let timer = null;
 const sigs = { sniffed: '', candidates: '' };
 
+/* 授权卡片的本机提示（激活失败、空输入）。
+   弹窗每 800ms 会刷新一次状态，没有这个变量的话错误文案会被立刻冲掉，
+   表现就是"点了没反应"。 */
+let licFlash = null;
+
+function flashLic(text) {
+  licFlash = { text, until: Date.now() + 12000 };
+  const el = $('#licState');
+  if (el) {
+    el.textContent = text;
+    el.classList.add('err');
+  }
+}
+
 function fmtSize(n) {
   if (!n) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB'];
@@ -156,10 +170,13 @@ function renderLicense(lic) {
   const row = $('#licRow');
   const clear = $('#licClear');
 
+  let msg = '';
+  let isErr = false;
+
   if (lic.state === 'licensed') {
     badge.textContent = '已授权';
     badge.className = 'badge ok';
-    text.textContent = lic.exp
+    msg = lic.exp
       ? '有效期至 ' + lic.exp.slice(0, 10) + (lic.orderId ? ' · 订单 ' + lic.orderId : '')
       : '永久授权' + (lic.orderId ? ' · 订单 ' + lic.orderId : '');
     row.classList.add('hidden');
@@ -167,41 +184,59 @@ function renderLicense(lic) {
   } else if (lic.state === 'trial') {
     badge.textContent = '试用中';
     badge.className = 'badge';
-    text.textContent = '试用剩余 ' + lic.remaining + ' 天，功能不受限制';
+    msg = '试用剩余 ' + lic.remaining + ' 天，功能不受限制';
     // 试用期内也要能激活：买了 key 随时粘进来，不用等试用结束
     row.classList.remove('hidden');
     clear.classList.add('hidden');
   } else {
     badge.textContent = '未授权';
     badge.className = 'badge warn';
-    text.textContent = lic.invalidReason
+    msg = lic.invalidReason
       ? '已保存的 key 无效：' + lic.invalidReason
       : '试用已结束，录制与合并需要 license';
+    isErr = !!lic.invalidReason;
     row.classList.remove('hidden');
     clear.classList.toggle('hidden', !lic.invalidReason);
   }
+
+  // 本机提示优先，扛住定时刷新；激活成功后（licensed）自然让位
+  if (lic.state !== 'licensed' && licFlash && Date.now() < licFlash.until) {
+    msg = licFlash.text;
+    isErr = true;
+  }
+
+  text.textContent = msg;
+  text.classList.toggle('err', isErr);
 }
 
 async function activate() {
   const input = $('#licInput');
   const key = input.value.trim();
+  licFlash = null;
+
   if (!key) {
-    $('#licState').textContent = '先粘贴 license key';
+    input.classList.add('invalid');
+    input.focus();
+    flashLic('先粘贴 license key');
     return;
   }
+
   const btn = $('#licGo');
   btn.disabled = true;
   try {
     const r = await send({ type: 'license/activate', key });
     if (!r || r.ok === false) throw new Error((r && r.error) || '激活失败');
     input.value = '';
+    input.classList.remove('invalid');
     $('#licCard').classList.remove('needs-key');
-    $('#licState').textContent = '激活成功，正在刷新状态…';
+    licFlash = null;
+    await render();
   } catch (e) {
-    $('#licState').textContent = String((e && e.message) || e);
+    input.classList.add('invalid');
+    input.focus();
+    flashLic(String((e && e.message) || e));
   } finally {
     btn.disabled = false;
-    render();
   }
 }
 
@@ -210,6 +245,8 @@ function buy() {
 }
 
 async function clearKey() {
+  licFlash = null;
+  $('#licInput').classList.remove('invalid');
   try {
     await send({ type: 'license/clear' });
   } finally {
@@ -290,6 +327,10 @@ $('#urlGo').addEventListener('click', captureUrl);
 $('#licGo').addEventListener('click', activate);
 $('#licBuy').addEventListener('click', buy);
 $('#licClear').addEventListener('click', clearKey);
+$('#licInput').addEventListener('input', () => {
+  licFlash = null;
+  $('#licInput').classList.remove('invalid');
+});
 $('#licInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') activate();
 });

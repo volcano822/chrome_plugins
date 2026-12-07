@@ -10,10 +10,11 @@
   },
   "scripts": {
     "check": "node --check background.js && node --check naming.js && node --check licensing.js && node --check offscreen.js && node --check popup.js",
-    "test": "node tests/hls-parse-test.mjs && node tests/capture-url-test.mjs && node tests/naming-test.mjs && node tests/licensing-test.mjs",
+    "test": "node tests/hls-parse-test.mjs && node tests/capture-url-test.mjs && node tests/naming-test.mjs && node tests/licensing-test.mjs && node tests/popup-license-ui-test.mjs",
     "package": "node scripts/package.mjs",
     "assets": "node scripts/make-store-assets.mjs",
-    "license": "node scripts/issue-license.mjs"
+    "license": "node scripts/issue-license.mjs",
+    "test:ui": "node tests/popup-license-ui-test.mjs"
   },
   "repository": {
     "type": "git",

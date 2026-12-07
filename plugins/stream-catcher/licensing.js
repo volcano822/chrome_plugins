@@ -34,7 +34,10 @@ async function licLoadKey(b64) {
  * 返回 { ok, payload } 或 { ok:false, reason }
  */
 async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
-  const raw = String(key || '').trim();
+  // 从邮件、聊天、文档里复制时常会把引号、反引号、换行一起带进来，先剥掉
+  const raw = String(key || '')
+    .replace(/^["'`\u201c\u201d\u2018\u2019\s]+|["'`\u201c\u201d\u2018\u2019\s]+$/g, '')
+    .trim();
   if (!raw) return { ok: false, reason: '请输入 license key' };
 
   const parts = raw.split('.');
@@ -53,6 +56,10 @@ async function verifyLicense(key, publicKeyB64 = LIC_PUBLIC_KEY_B64) {
   try {
     const pub = await licLoadKey(publicKeyB64);
     const sig = licB64ToBytes(parts[2]);
+    // P-256 的 r||s 固定 64 字节；长度不对基本都是复制时被截断了
+    if (sig.length !== 64) {
+      return { ok: false, reason: 'key 不完整，请整段重新复制' };
+    }
     const data = new TextEncoder().encode(parts[0] + '.' + parts[1]);
     good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, sig, data);
   } catch (_) {

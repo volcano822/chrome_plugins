@@ -1,0 +1,355 @@
+#!/usr/bin/env node
+/**
+ * 弹窗授权交互的端到端测试。
+ *
+ * 和 licensing-test.mjs 的分工：
+ *   licensing-test  —— 验签与状态机的纯逻辑（vm 里跑 licensing.js）
+ *   这个文件        —— 真实 DOM + 真实 popup.js + 真实 800ms 轮询 + 真实验签
+ *
+ * 重点是反向用例：错误 key、篡改 key、过期 key、别人的 key，必须给出可见的
+ * 红色提示，并且提示要在弹窗的定时刷新之后依然存在（否则用户看到的就是"没反应"）。
+ *
+ * 依赖本机 Chrome，可用 CHROME_BIN 指定。
+ */
+
+import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync, createSign } from 'node:crypto';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, copyFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const CANDIDATES = [
+  process.env.CHROME_BIN,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser'
+].filter(Boolean);
+
+const CHROME = CANDIDATES.find((p) => existsSync(p));
+if (!CHROME) {
+  // 没有浏览器就明确跳过，不能让 CI 误判成通过或失败
+  console.log('SKIP  未找到 Chrome，跳过弹窗交互测试（可用 CHROME_BIN 指定）');
+  process.exit(0);
+}
+
+const PLUGIN_DIR = path.resolve(import.meta.dirname, '..');
+
+const b64url = (buf) => Buffer.from(buf).toString('base64url');
+
+/* ---------------- 测试用密钥（每次运行现生成，与生产私钥无关） ---------------- */
+
+function newPair() {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  return {
+    priv: privateKey,
+    pub: publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+  };
+}
+
+const GOOD = newPair();
+const OTHER = newPair(); // 用来模拟"别人签发的 key"
+
+function signWith(pair, payload) {
+  const p = b64url(JSON.stringify(payload));
+  const sig = createSign('SHA256')
+    .update(Buffer.from('SC1.' + p))
+    .sign({ key: pair.priv, dsaEncoding: 'ieee-p1363' });
+  return 'SC1.' + p + '.' + b64url(sig);
+}
+
+const day = 86400000;
+const iso = (offsetDays) => new Date(Date.now() + offsetDays * day).toISOString();
+
+const KEYS = {
+  valid: signWith(GOOD, { v: 1, id: 'ORD-UI-OK', plan: 'pro', iat: iso(0), exp: iso(365) }),
+  forever: signWith(GOOD, { v: 1, id: 'ORD-UI-FOREVER', plan: 'pro', iat: iso(0), exp: null }),
+  expired: signWith(GOOD, { v: 1, id: 'ORD-UI-OLD', plan: 'pro', iat: iso(-400), exp: iso(-1) }),
+  foreign: signWith(OTHER, { v: 1, id: 'ORD-UI-FAKE', plan: 'pro', iat: iso(0), exp: iso(365) })
+};
+
+// 篡改：动签名中段的字符。不能只改最后一位 —— base64 末位含被丢弃的填充位，
+// 改了之后解码出的字节可能完全一样，签名依旧有效，用例就会假通过。
+{
+  const [prefix, payload, sig] = KEYS.valid.split('.');
+  const i = Math.floor(sig.length / 2);
+  const swapped = sig[i] === 'A' ? 'B' : 'A';
+  KEYS.tampered = [prefix, payload, sig.slice(0, i) + swapped + sig.slice(i + 1)].join('.');
+}
+
+/* ---------------- 页面桩：真实 licensing.js + 内存 storage ---------------- */
+
+const STUB = `
+/* 测桩：把 chrome.* 换成内存实现，其余全部走线上代码 */
+window.__installAgoDays = __AGO_DAYS__;
+
+const TEST_PUB = '__PUB__';
+const store = {};
+window.__store = store;
+
+if (window.__installAgoDays != null) {
+  store.installAt = Date.now() - window.__installAgoDays * 86400000;
+}
+
+function pick(keys) {
+  const out = {};
+  for (const k of keys) if (k in store) out[k] = store[k];
+  return out;
+}
+
+window.chrome = {
+  storage: {
+    local: {
+      get: async (q) => {
+        if (q == null) return { ...store };
+        if (typeof q === 'string') return pick([q]);
+        if (Array.isArray(q)) return pick(q);
+        const out = {};
+        for (const k of Object.keys(q)) out[k] = k in store ? store[k] : q[k];
+        return out;
+      },
+      set: async (o) => { Object.assign(store, o); },
+      remove: async (k) => { for (const x of [].concat(k)) delete store[x]; }
+    }
+  },
+  runtime: {
+    sendMessage: async (msg) => {
+      if (!msg) return { ok: false };
+      if (msg.type === 'getState') {
+        return {
+          recording: false,
+          streams: [],
+          merge: {},
+          license: await getLicenseStatus(TEST_PUB)
+        };
+      }
+      if (msg.type === 'license/activate') return await activateLicense(msg.key, TEST_PUB);
+      if (msg.type === 'license/clear') { await clearLicense(); return { ok: true }; }
+      return { ok: true };
+    }
+  },
+  tabs: { query: async () => [{ id: 1, url: 'https://example.com/' }], create: async () => {} }
+};
+`;
+
+const HARNESS = `
+/* 驱动真实交互：填 key → 点激活 →（可选）点清除 → 等若干次轮询 → 把结果写进 title */
+const CASE = __CASE__;
+
+function snap() {
+  const st = document.querySelector('#licState');
+  const badge = document.querySelector('#licBadge');
+  const input = document.querySelector('#licInput');
+  const row = document.querySelector('#licRow');
+  return {
+    text: st ? st.textContent.trim() : null,
+    isErr: st ? st.classList.contains('err') : null,
+    badge: badge ? badge.textContent.trim() : null,
+    inputInvalid: input ? input.classList.contains('invalid') : null,
+    inputValue: input ? input.value : null,
+    rowHidden: row ? row.classList.contains('hidden') : null
+  };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const out = { first: null, later: null, afterClear: null, error: null };
+  try {
+    await sleep(150); // 让首帧 render 完成
+    const input = document.querySelector('#licInput');
+    input.value = CASE.key;
+    input.dispatchEvent(new Event('input'));
+    document.querySelector('#licGo').click();
+    await sleep(400);
+    out.first = snap();
+
+    // 关键：等过至少 3 次 800ms 轮询，看提示会不会被刷掉
+    await sleep(2600);
+    out.later = snap();
+
+    if (CASE.clearAfter) {
+      document.querySelector('#licClear').click();
+      await sleep(600);
+      out.afterClear = snap();
+    }
+  } catch (e) {
+    out.error = String((e && e.message) || e);
+  }
+  document.title = 'R=' + encodeURIComponent(JSON.stringify(out));
+})();
+`;
+
+/* ---------------- 单个用例 ---------------- */
+
+function runCase(name, { key = '', agoDays = 0, clearAfter = false }) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sc-ui-'));
+  const html = readFileSync(path.join(PLUGIN_DIR, 'popup.html'), 'utf8');
+
+  for (const f of ['popup.css', 'popup.js', 'licensing.js']) {
+    copyFileSync(path.join(PLUGIN_DIR, f), path.join(dir, f));
+  }
+
+  writeFileSync(
+    path.join(dir, 'stub.js'),
+    STUB.replace('__PUB__', GOOD.pub).replace('__AGO_DAYS__', String(agoDays))
+  );
+  writeFileSync(
+    path.join(dir, 'harness.js'),
+    HARNESS.replace('__CASE__', JSON.stringify({ key, clearAfter }))
+  );
+
+  const pageHtml = html
+    .replace(
+      '<script src="popup.js"></script>',
+      '<script src="stub.js"></script>\n  <script src="popup.js"></script>\n  <script src="harness.js"></script>'
+    );
+  writeFileSync(path.join(dir, 'case.html'), pageHtml);
+
+  let dom = '';
+  try {
+    dom = execFileSync(
+      CHROME,
+      [
+        '--headless=new',
+        '--disable-gpu',
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--hide-scrollbars',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--allow-file-access-from-files',
+        '--virtual-time-budget=9000',
+        '--window-size=420,900',
+        '--dump-dom',
+        'file://' + path.join(dir, 'case.html')
+      ],
+      { encoding: 'utf8', timeout: 60000 }
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const m = dom.match(/<title>R=([^<]*)<\/title>/);
+  if (!m) throw new Error(name + '：页面没有回传结果');
+  return JSON.parse(decodeURIComponent(m[1]));
+}
+
+/* ---------------- 断言 ---------------- */
+
+let pass = 0;
+let fail = 0;
+
+function check(name, cond, detail) {
+  if (cond) {
+    pass++;
+    console.log('PASS  ' + name + (detail ? '  -> ' + detail : ''));
+  } else {
+    fail++;
+    console.log('FAIL  ' + name + (detail ? '  -> ' + detail : ''));
+  }
+}
+
+function brief(r) {
+  if (!r) return 'null';
+  return JSON.stringify(r);
+}
+
+/* 1. 空输入 */
+{
+  const r = runCase('空 key', { key: '' });
+  check('空 key 给出提示', /先粘贴 license key/.test(r.first.text || ''), brief(r.first));
+  check('空 key 提示在轮询后仍在', /先粘贴 license key/.test(r.later.text || ''), brief(r.later));
+  check('空 key 输入框标红', r.later.inputInvalid === true);
+}
+
+/* 2. 完全不是 key */
+{
+  const r = runCase('乱码', { key: 'hello-world' });
+  check('乱码被拒（格式提示）', /格式不对/.test(r.later.text || ''), brief(r.later));
+  check('乱码提示是红色错误态', r.later.isErr === true);
+}
+
+/* 3. 篡改签名 */
+{
+  const r = runCase('篡改', { key: KEYS.tampered });
+  check('篡改 key 被拒（签名无效）', /签名无效/.test(r.later.text || ''), brief(r.later));
+  check('篡改提示在轮询后仍在', /签名无效/.test(r.later.text || '') && r.later.isErr === true);
+  check('篡改后仍是未授权 / 试用', r.later.badge === '未授权' || r.later.badge === '试用中', 'badge=' + r.later.badge);
+  check('篡改后 key 未被保存', !/有效期至/.test(r.later.text || ''));
+}
+
+/* 4. 别人签发的 key（公钥不匹配） */
+{
+  const r = runCase('他人签发', { key: KEYS.foreign });
+  check('他人签发的 key 被拒', /签名无效/.test(r.later.text || ''), brief(r.later));
+}
+
+/* 5. 过期 key */
+{
+  const r = runCase('过期', { key: KEYS.expired });
+  check('过期 key 被拒并说明日期', /过期/.test(r.later.text || ''), brief(r.later));
+  check('过期提示扛住轮询', /过期/.test(r.later.text || '') && r.later.isErr === true);
+}
+
+/* 6. 有效 key：正向 */
+{
+  const r = runCase('有效', { key: KEYS.valid });
+  check('有效 key 激活成功', r.later.badge === '已授权', brief(r.later));
+  check('显示有效期与订单号', /有效期至/.test(r.later.text || '') && /ORD-UI-OK/.test(r.later.text || ''));
+  check('激活后输入框收起', r.later.rowHidden === true);
+  check('激活后不再显示错误态', r.later.isErr === false);
+}
+
+/* 7. 永久 key */
+{
+  const r = runCase('永久', { key: KEYS.forever });
+  check('永久 key 显示"永久授权"', r.later.badge === '已授权' && /永久授权/.test(r.later.text || ''), brief(r.later));
+}
+
+/* 7.1 复制粘贴带了换行与空格 */
+{
+  const r = runCase('带换行', { key: '\n  ' + KEYS.valid + '  \n' });
+  check('首尾带换行/空格仍能激活', r.later.badge === '已授权', brief(r.later));
+}
+
+/* 7.2 复制粘贴带中文引号 */
+{
+  const r = runCase('带引号', { key: '“' + KEYS.valid + '”' });
+  check('首尾带中文引号仍能激活', r.later.badge === '已授权', brief(r.later));
+}
+
+/* 7.3 半截 key（真实复制事故） */
+{
+  const r = runCase('半截', { key: KEYS.valid.slice(0, KEYS.valid.length - 20) });
+  check('半截 key 被拒且提示明确', /不完整/.test(r.later.text || ''), brief(r.later));
+  check('半截 key 未变成已授权', r.later.badge !== '已授权', 'badge=' + r.later.badge);
+}
+
+/* 8. 试用期内激活（之前输入框隐藏的回归点） */
+{
+  const r = runCase('试用中激活', { key: KEYS.valid, agoDays: 2 });
+  check('试用期内也能激活', r.later.badge === '已授权', brief(r.later));
+}
+
+/* 9. 激活后清除 */
+{
+  const r = runCase('清除', { key: KEYS.valid, clearAfter: true });
+  check('清除 key 后回到试用/未授权', r.afterClear && (r.afterClear.badge === '试用中' || r.afterClear.badge === '未授权'), brief(r.afterClear));
+  check('清除后输入框重新出现', r.afterClear && r.afterClear.rowHidden === false);
+}
+
+/* 10. 试用已过期且无 key */
+{
+  const r = runCase('试用过期', { key: '', agoDays: 9 });
+  check('试用过期显示未授权', r.later.badge === '未授权', brief(r.later));
+}
+
+console.log('');
+if (fail === 0) {
+  console.log('ALL PASS');
+} else {
+  console.log(`${fail} 项失败 / ${pass} 项通过`);
+  process.exitCode = 1;
+}
