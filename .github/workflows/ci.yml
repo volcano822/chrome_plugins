@@ -23,8 +23,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Validate manifest
-        run: node -e "JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8'))"
+      - name: Validate plugin manifests
+        run: npm run validate
 
       - name: Check JavaScript syntax
         run: npm run check

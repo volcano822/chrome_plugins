@@ -1,16 +1,20 @@
 {
-  "name": "stream-catcher",
+  "name": "chrome-plugins",
   "version": "1.0.0",
-  "description": "Manifest V3 Chrome extension for recording and merging video streams you are authorized to save.",
+  "description": "A collection of independently loadable Chrome extensions.",
+  "private": true,
   "license": "MIT",
   "type": "module",
-  "private": true,
+  "workspaces": [
+    "plugins/*"
+  ],
   "engines": {
     "node": ">=18"
   },
   "scripts": {
-    "check": "node --check background.js && node --check naming.js && node --check offscreen.js && node --check popup.js",
-    "test": "node tests/hls-parse-test.mjs && node tests/capture-url-test.mjs && node tests/naming-test.mjs"
+    "validate": "node scripts/validate-manifests.mjs",
+    "check": "npm run check --workspaces --if-present",
+    "test": "npm test --workspaces --if-present"
   },
   "repository": {
     "type": "git",
@@ -19,12 +23,5 @@
   "bugs": {
     "url": "https://github.com/volcano822/chrome_plugins/issues"
   },
-  "homepage": "https://github.com/volcano822/chrome_plugins#readme",
-  "keywords": [
-    "chrome-extension",
-    "manifest-v3",
-    "hls",
-    "media-recorder",
-    "video"
-  ]
+  "homepage": "https://github.com/volcano822/chrome_plugins#readme"
 }

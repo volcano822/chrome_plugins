@@ -3,6 +3,16 @@ description: 提出清晰、合规的改进建议
 title: "[Feature]: "
 labels: [enhancement]
 body:
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: 建议所属范围
+      options:
+        - Stream Catcher（plugins/stream-catcher）
+        - 新插件
+        - 仓库级配置 / CI
+    validations:
+      required: true
   - type: checkboxes
     id: scope
     attributes:

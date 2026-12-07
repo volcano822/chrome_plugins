@@ -2,6 +2,10 @@
 
 <!-- 这个 PR 解决什么问题？关联 Issue 时请写 Fixes #编号。 -->
 
+涉及插件 / 目录：
+
+<!-- 例如 plugins/stream-catcher；仓库级改动请写具体配置目录。 -->
+
 ## 改动内容
 
 -
@@ -9,6 +13,7 @@
 
 ## 验证
 
+- [ ] `npm run validate` 通过
 - [ ] `npm run check` 通过
 - [ ] `npm test` 通过
 - [ ] 已在 Chrome 中人工检查受影响的操作

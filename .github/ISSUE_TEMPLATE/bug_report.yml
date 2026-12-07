@@ -1,5 +1,5 @@
 name: Bug 报告
-description: 报告录制、地址解析、分片合并或保存问题
+description: 报告任意插件的功能、兼容性或保存问题
 title: "[Bug]: "
 labels: [bug]
 body:
@@ -7,6 +7,16 @@ body:
     attributes:
       value: |
         感谢反馈。请不要粘贴真实 Cookie、账号、令牌或私人签名 URL；媒体地址请使用脱敏示例。
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: 受影响的插件
+      description: 新插件加入后，请同步更新此列表。
+      options:
+        - Stream Catcher（plugins/stream-catcher）
+        - 仓库级配置 / CI
+    validations:
+      required: true
   - type: checkboxes
     id: rights
     attributes:

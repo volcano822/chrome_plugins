@@ -1,0 +1,141 @@
+# Stream Catcher · 视频流抓取器
+
+[![CI](https://github.com/volcano822/chrome_plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/volcano822/chrome_plugins/actions/workflows/ci.yml)
+[![Manifest V3](https://img.shields.io/badge/Manifest-V3-2563eb)](https://developer.chrome.com/docs/extensions/mv3/)
+[![Chrome 116+](https://img.shields.io/badge/Chrome-116%2B-2563eb)](https://www.google.com/chrome/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](../../LICENSE)
+
+一个无需构建、无第三方运行时依赖的 Chrome Manifest V3 扩展：录制当前标签页，或下载并合并 HLS 分片，将你有权保存的视频保存为本地文件。
+
+> **用途声明：本项目仅供个人娱乐与技术学习，支持正版。**
+>
+> 请仅处理你拥有权利或已获得授权访问、保存的内容。不得用于侵权、绕过 DRM、商业传播或违反网站服务条款的用途；使用者应自行遵守适用法律与内容许可。
+
+## 功能
+
+- **标签页录制**：通过 `tabCapture + MediaRecorder` 边播放边录制，停止后保存单个 WebM 或 MP4 文件。
+- **HLS 分片合并**：解析 master/media playlist，按顺序下载 `.ts` / `.m4s` 分片并合并；支持 `EXT-X-MAP` 和标准 HLS AES-128。
+- **手动地址**：粘贴 `.m3u8`、播放页 URL 或媒体直链；播放页存在多个候选流时可手动选择。
+- **页面媒体检测**：列出当前标签页请求中出现的媒体地址，支持复制或合并。
+- **可读的文件名**：自动清洗站点后缀与冗余宣传词，生成 `标题 清晰度 时间戳.扩展名`。
+- **本地处理**：录制和合并均在浏览器本地完成，项目不上传媒体或播放地址到自有服务器。
+
+## 安装
+
+要求 Chrome **116 或更高版本**。
+
+```bash
+git clone https://github.com/volcano822/chrome_plugins.git
+cd chrome_plugins
+```
+
+1. 打开 `chrome://extensions/`。
+2. 开启右上角“开发者模式”。
+3. 点击“加载已解压的扩展程序”，选择本目录 `plugins/stream-catcher/`。
+4. 将 Stream Catcher 固定到浏览器工具栏。
+
+扩展更新后，请在 `chrome://extensions/` 中点击“刷新”重新加载。
+
+## 使用
+
+### 1. 录制当前标签页
+
+1. 在目标标签页播放视频。
+2. 打开扩展，选择编码与视频码率。
+3. 点击“开始录制”；弹窗关闭后录制仍会继续。
+4. 再次打开扩展，点击“停止录制并保存”。
+
+MP4 编码支持取决于 Chrome 版本；不可用时自动回退到 WebM。
+
+### 2. 通过地址抓取
+
+| 输入 | 行为 |
+| --- | --- |
+| `.m3u8` 播放列表 | 直接下载并合并分片，不要求原播放页保持打开 |
+| 播放页 URL | 读取 HTML 并提取媒体地址；唯一 m3u8 自动合并，多个候选则列出供选择 |
+| `.mp4` / `.ts` / `.m4s` 等直链 | 交给浏览器下载器，不在扩展内存中缓存整个文件 |
+
+未填写协议时默认补全 `https://`。`blob:`、`javascript:`、`data:`、`file:` 协议会被拒绝。
+
+### 3. 使用当前页面检测结果
+
+在当前标签页播放视频，打开扩展并点击“重新检测”。对于检测到的 m3u8，可点击“下载并合并”。
+
+## 输出与文件名
+
+默认格式：
+
+```text
+示例剧集 第08集 1080p 20261207-1325.ts
+Some Video Title 20261207-1325.webm
+影片 01 20261207-1325.mp4
+```
+
+标题按以下优先级获取：解析出的播放页 `<title>` → 当前标签页标题 → 媒体 URL 中的有效路径片段 → 域名。无意义的 `index`、`master`、`media` 等路径会被跳过。
+
+若需将 TS 无损封装为 MP4，可使用 FFmpeg：
+
+```bash
+ffmpeg -i input.ts -c copy -bsf:a aac_adtstoasc output.mp4
+```
+
+## 限制
+
+| 情况 | 行为与建议 |
+| --- | --- |
+| Widevine、FairPlay 等 DRM | 不支持绕过；录制可能得到黑屏或无声 |
+| `SAMPLE-AES`、DRM 加密的 HLS | 分片直取不支持 |
+| 直播或持续刷新的 playlist | 分片直取面向 VOD；直播请使用录制模式 |
+| `EXT-X-BYTERANGE` | 当前不实现，会明确报错，可改用录制模式 |
+| 签名 URL、Referer、Cookie 或地域限制 | 分片请求可能返回 403；请确认你有访问权限，或尝试录制模式 |
+| 动态加载的播放地址 | 播放页 HTML 可能无法解析，使用页面检测或录制模式 |
+| 超长视频 | 分片暂存在内存，长视频会占用较多内存，建议分段处理 |
+| 录制音频 | 浏览器与系统音频策略可能影响声音；出现问题时检查标签页和系统输出 |
+
+## 权限说明
+
+| 权限 | 用途 |
+| --- | --- |
+| `tabCapture` | 获取用户主动选择的标签页音视频流 |
+| `offscreen` | 在离屏文档中使用 MediaRecorder、生成 Blob URL |
+| `downloads` | 弹出保存对话框并保存本地文件 |
+| `storage` | 保存当前会话的录制与合并状态 |
+| `activeTab` / `tabs` | 识别当前标签页及其标题 |
+| `webRequest` | 列出当前页面出现的媒体请求地址 |
+| `<all_urls>` | 读取用户输入的播放页及跨域媒体分片 |
+
+## 开发
+
+无需安装依赖或构建。运行测试需要 Node.js 18+。
+
+```bash
+npm run check   # JavaScript 语法检查
+npm test        # 全部离线测试，失败时返回非零退出码
+```
+
+测试覆盖 HLS 解析、AES-128 解密、异常播放列表、手动地址分支、文件名清洗与长度限制。浏览器中的真实标签页录制仍需要人工验证，因为 `tabCapture` 依赖真实用户操作。
+
+### 项目结构
+
+```text
+.
+├── manifest.json              # 扩展清单与权限
+├── background.js              # Service Worker、地址解析、下载与状态管理
+├── offscreen.html / .js       # 标签页录制与 HLS 分片合并
+├── naming.js                  # 统一文件名生成
+├── popup.html / .css / .js    # 扩展弹窗
+├── tests/                     # 无第三方依赖的离线测试
+├── package.json               # check / test 脚本
+└── CHANGELOG.md               # 插件版本记录
+```
+
+## 贡献与支持
+
+- 贡献代码前请阅读 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+- 安全问题请按照 [SECURITY.md](../../SECURITY.md) 私下报告，不要附带真实私人媒体地址或凭据。
+- 本项目遵循 [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md)。
+- 版本变化记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 许可证
+
+代码基于 [MIT License](../../LICENSE) 开源。许可证仅适用于本项目代码，不授予任何第三方视频、音频、商标或其他内容的权利。
