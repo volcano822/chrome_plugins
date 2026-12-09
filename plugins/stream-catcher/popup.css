@@ -315,7 +315,16 @@ button.link {
 .merge.hidden { display: none; }
 
 /* 合并任务列表 */
-.tasks { margin-top: 8px; }
+.task-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.task-tools:empty { display: none; }
+.task-count { color: var(--muted); font-size: 11px; }
+.tasks { margin-top: 4px; }
 .tasks:empty { display: none; }
 
 .task {
@@ -329,6 +338,9 @@ button.link {
   align-items: center;
   gap: 8px;
 }
+.task-head .link { padding: 0; font-size: 11px; }
+.task-head .link.danger { color: #98a2b3; }
+.task-head .link.danger:hover:not(:disabled) { color: var(--danger); }
 
 .task-name {
   flex: 1;

@@ -277,6 +277,37 @@ async function startMerge(url, pageTitle) {
   return startBatch(url, pageTitle);
 }
 
+// 从列表里删掉一个任务（连带取消它、清掉它的临时目录）
+async function removeTask(id) {
+  const list = state.tasks || [];
+  const t = list.find((x) => x.id === id);
+  if (!t) return { ok: true, removed: 0 };
+  if (t.status === 'pending' || t.status === 'running' || t.status === 'saving') {
+    await cancelTask(id).catch(() => {});
+  }
+  state.tasks = (state.tasks || []).filter((x) => x.id !== id);
+  persist();
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id }).catch(() => {});
+  return { ok: true, removed: 1 };
+}
+
+// 只清已经结束的（完成 / 失败 / 已取消），排队中和正在跑的不动
+async function clearFinishedTasks() {
+  const list = state.tasks || [];
+  const keep = [];
+  const dropped = [];
+  for (const t of list) {
+    if (t.status === 'done' || t.status === 'failed' || t.status === 'canceled') dropped.push(t.id);
+    else keep.push(t);
+  }
+  state.tasks = keep;
+  persist();
+  for (const id of dropped) {
+    chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id }).catch(() => {});
+  }
+  return { ok: true, removed: dropped.length };
+}
+
 async function cancelTask(id) {
   const t = (state.tasks || []).find((x) => x.id === id);
   if (!t) return { ok: true };
@@ -522,6 +553,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         case 'merge/cancel':
           sendResponse(await cancelTask(msg.id));
+          break;
+        case 'merge/remove':
+          sendResponse(await removeTask(msg.id));
+          break;
+        case 'merge/clear':
+          sendResponse(await clearFinishedTasks());
           break;
         case 'captureUrl': {
           const r = await captureFromUrl(msg.url);

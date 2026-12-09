@@ -58,6 +58,10 @@
       </div>
       <div id="urlList" class="streams"></div>
       <div id="urlMsg" class="status" role="status" aria-live="polite"></div>
+      <div class="task-tools">
+        <span id="taskCount" class="task-count"></span>
+        <button id="taskClear" type="button" class="link hidden">清空已结束</button>
+      </div>
       <div id="taskList" class="tasks" aria-label="合并任务"></div>
       <p class="hint">一次加一个地址；重复的地址不会再次入队，多个任务按加入顺序串行执行（同一时刻只跑一个，避免抢带宽）。分片先落到临时目录再合成，内存占用与文件大小无关；并发越高越快，也越吃带宽。</p>
     </section>

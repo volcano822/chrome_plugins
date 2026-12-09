@@ -188,6 +188,26 @@ check('无流地址给出可操作提示', /没找到|页面打开失败/.test(e
   check('嗅探超时提示先播放再合并', /没找到 m3u8/.test(err) && /点播放|嗅探/.test(err), err.slice(0, 80));
 }
 
+/* 7.3) 删除单条 / 清空已结束 */
+{
+  const a = await ctx.startBatch('https://a.com/rm-1.m3u8', '');
+  const b = await ctx.startBatch('https://a.com/rm-2.m3u8', '');
+  const list0 = (await ctx.buildState(1)).tasks;
+  check('删除前两个任务都在', list0.some((t) => t.id === a.ids[0]) && list0.some((t) => t.id === b.ids[0]));
+
+  const removed = await ctx.removeTask(a.ids[0]);
+  const list1 = (await ctx.buildState(1)).tasks;
+  check('删除单条只去掉那一条', removed.ok && !list1.some((t) => t.id === a.ids[0]) && list1.some((t) => t.id === b.ids[0]), JSON.stringify(removed));
+
+  // 把 b 标成失败，c 保持排队，然后清空
+  ctx.fromOffscreen({ type: 'task', task: { id: b.ids[0], status: 'failed', text: '失败', error: 'HTTP 404' } });
+  const list2 = (await ctx.buildState(1)).tasks;
+  const cleared = await ctx.clearFinishedTasks();
+  const list3 = (await ctx.buildState(1)).tasks;
+  check('清空只删已结束的任务', cleared.removed >= 1 && !list3.some((t) => t.status === 'failed') && list3.some((t) => t.status === 'pending'), `${cleared.removed} | 剩 ${list3.map((t) => t.status).join(',')}`);
+  check('清空前确实有失败项', list2.some((t) => t.id === b.ids[0] && t.status === 'failed'));
+}
+
 /* 8) 批量解析与去重 */
 {
   const r = ctx.parseBatch('https://a.com/1.m3u8\n  https://a.com/1.m3u8  \nhttps://a.com/2.m3u8', []);

@@ -298,7 +298,20 @@ function buildTaskRow(task) {
     render();
   };
 
-  head.append(name, state, cancel);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'link danger';
+  remove.textContent = '删除';
+  remove.onclick = async () => {
+    remove.disabled = true;
+    state.textContent = '正在删除…';
+    try {
+      await send({ type: 'merge/remove', id: task.id });
+    } catch (_) {}
+    render();
+  };
+
+  head.append(name, state, cancel, remove);
 
   const bar = document.createElement('div');
   bar.className = 'bar';
@@ -315,12 +328,12 @@ function buildTaskRow(task) {
   sub.className = 'task-sub';
 
   row.append(head, sub, bar, text);
-  row._els = { name, state, cancel, bar, fill, text, sub };
+  row._els = { name, state, cancel, remove, bar, fill, text, sub };
   return row;
 }
 
 function updateTaskRow(row, task) {
-  const { name, state, cancel, bar, fill, text, sub } = row._els;
+  const { name, state, cancel, remove, bar, fill, text, sub } = row._els;
   row.className = 'task ' + (task.status || '');
   name.textContent = task.title || task.url || task.id;
   name.title = task.url || '';
@@ -328,8 +341,12 @@ function updateTaskRow(row, task) {
   const st = fmtTaskState(task);
   state.textContent = st.text;
   state.className = 'task-state' + (st.cls ? ' ' + st.cls : '');
-  const canCancel = task.status === 'pending' || task.status === 'running';
-  cancel.classList.toggle('hidden', !canCancel);
+  const active = task.status === 'pending' || task.status === 'running';
+  cancel.classList.toggle('hidden', !active);
+  // 运行中可以取消，结束后才能删（保存中的已经交给下载器，先不让删）
+  const canRemove = !active && task.status !== 'saving';
+  remove.classList.toggle('hidden', !canRemove);
+  remove.disabled = false;
   bar.setAttribute('aria-valuenow', String(task.pct || 0));
   fill.style.width = (task.pct || 0) + '%';
   text.textContent = task.error ? `${task.text || '失败'}：${task.error}` : (task.text || task.url || '');
@@ -354,6 +371,23 @@ function renderTasks(list) {
     }
     updateTaskRow(row, task);
   }
+
+  const active = list.filter((t) => t.status === 'pending' || t.status === 'running' || t.status === 'saving').length;
+  const finished = list.length - active;
+  const count = $('#taskCount');
+  if (count) count.textContent = list.length ? `任务 ${list.length} 个${active ? ` · 进行中 ${active}` : ''}` : '';
+  const clear = $('#taskClear');
+  if (clear) clear.classList.toggle('hidden', finished === 0);
+}
+
+async function clearFinished() {
+  const btn = $('#taskClear');
+  if (btn) btn.disabled = true;
+  try {
+    await send({ type: 'merge/clear' });
+  } catch (_) {}
+  if (btn) btn.disabled = false;
+  render();
 }
 
 /* ---------------- 合并并发设置 ---------------- */
@@ -476,6 +510,7 @@ async function captureUrl() {
 $('#toggle').addEventListener('click', toggle);
 $('#refresh').addEventListener('click', () => { $('#msg').textContent = ''; sigs.sniffed = ''; render(); });
 $('#urlGo').addEventListener('click', captureUrl);
+$('#taskClear').addEventListener('click', clearFinished);
 $('#licGo').addEventListener('click', activate);
 $('#licBuy').addEventListener('click', buy);
 $('#licClear').addEventListener('click', clearKey);
