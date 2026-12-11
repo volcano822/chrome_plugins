@@ -407,15 +407,32 @@ async function captureFromUrl(rawUrl) {
 /* ---------------- 下载落地 ---------------- */
 
 async function saveBlobUrl(url, filename) {
+  pendingNames.set(url, filename);
+  if (pendingNames.size > 40) pendingNames.delete(pendingNames.keys().next().value);
   try {
     const id = await chrome.downloads.download({ url, filename, saveAs: true });
     return { ok: true, id };
   } catch (e) {
+    pendingNames.delete(url);
     const m = String((e && e.message) || e);
     if (/cancel/i.test(m)) return { ok: false, id: null }; // 用户在保存对话框点了取消，不算错误
     throw e;
   }
 }
+
+/* blob: 下载的文件名在 Chrome 159 上不再直接采纳入参的 filename：无建议时落成 GUID，
+   扩展名再按 MIME 重写（空 MIME 一律 .txt）。这里在确定文件名时再建议一次，
+   配合 offscreen 补的 MIME，扩展名才能保住 .ts/.mp4。 */
+const pendingNames = new Map(); // blob url -> 期望文件名
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  const url = pendingNames.has(item.url) ? item.url
+    : (item.finalUrl && pendingNames.has(item.finalUrl) ? item.finalUrl : null);
+  if (!url) { suggest(); return false; }
+  const name = pendingNames.get(url);
+  pendingNames.delete(url);
+  suggest({ filename: name, conflictAction: 'uniquify' });
+  return false;
+});
 
 /* 合并产物是从 OPFS 临时文件派生出来的 blob URL：下载真正结束（完成或中断）后
    再让 offscreen 删掉临时文件，中途不删，否则下载器读不到数据。 */

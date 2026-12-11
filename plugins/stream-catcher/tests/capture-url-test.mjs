@@ -56,7 +56,8 @@ const chrome = {
   offscreen: { createDocument: async () => {} },
   downloads: {
     download: async (options) => { log.download.push(options); return 1; },
-    onChanged: { addListener() {} }
+    onChanged: { addListener() {} },
+    onDeterminingFilename: { addListener(fn) { log.nameListener = fn; } }
   },
   storage: {
     local: {
@@ -244,6 +245,19 @@ check('无流地址给出可操作提示', /没找到|页面打开失败/.test(e
   const ids = pending.map((t) => t.id);
   check('入队：每个任务有独立 id', pending.length === 5 && new Set(ids).size === 5, ids.join(','));
   check('入队：任务保留各自的原始地址', pending.some((t) => t.url === 'https://a.com/other.m3u8') && pending.some((t) => t.url === 'https://a.com/dup.m3u8'), pending.map((t) => t.url).join(' | '));
+}
+
+/* 下载文件名兜底：自己产出的 blob 地址要建议回 .ts 名字，别的下载不动它 */
+{
+  check('文件名兜底：注册了 onDeterminingFilename 监听', typeof log.nameListener === 'function');
+  let suggested = null;
+  await ctx.saveBlobUrl('blob:https://example/uuid-1', '示例片 1080p.ts');
+  log.nameListener({ url: 'blob:https://example/uuid-1' }, (s) => { suggested = s; });
+  check('文件名兜底：对自己的 blob 建议原文件名', suggested && suggested.filename === '示例片 1080p.ts' && suggested.conflictAction === 'uniquify', JSON.stringify(suggested));
+
+  let other = null;
+  log.nameListener({ url: 'https://cdn.example/a.mp4' }, (s) => { other = s; });
+  check('文件名兜底：其他下载不干预', other === undefined, JSON.stringify(other));
 }
 
 console.log(results.join('\n'));

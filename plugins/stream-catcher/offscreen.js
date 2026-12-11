@@ -562,7 +562,10 @@ async function runTask(t) {
   let file;
   if (dir) {
     const out = await concatParts(dir, count, container);
-    file = out.file;
+    /* OPFS 取回的 File 没有 MIME，而 blob: 下载的扩展名由 MIME 决定：空 MIME 一律被改成 .txt。
+       这里用同一份数据再包一层带类型的 Blob（Blob 构造只引用底层数据，不会把内容读进内存），
+       扩展名再由 background 的 downloads.onDeterminingFilename 建议回 .ts/.mp4。 */
+    file = new Blob([out.file], { type });
     t.text = `拼接完成 · ${fmtMB(out.size)}，正在保存…`;
   } else {
     file = new Blob([...(head ? [head] : []), ...memoryParts], { type });

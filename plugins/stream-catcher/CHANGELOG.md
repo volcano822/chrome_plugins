@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号采用语义化版本。
 
+## 1.3.3 - 2026-12-11
+
+### Fixed
+
+- 大文件下载后扩展名变成 `.txt`，甚至整个名字变成一串 GUID。Chrome 159 对 `blob:` 下载不再直接采纳入参的 `filename`：没有 `downloads.onDeterminingFilename` 建议时文件名落成 GUID，扩展名再按 MIME 重写，空 MIME 一律变 `.txt`。现在合并产物补一层带类型的 Blob（`video/mp2t` / `video/mp4`），并在 `onDeterminingFilename` 里建议回原文件名，实测（Chrome 159.0.8154.59）可稳定落成 `xxx.ts` / `xxx.mp4`。内容一直没坏（1.46 GB 的 `.txt` 实测文件头为 MPEG-TS 的 `0x47`），只是名字错了。
+
 ## 1.3.2 - 2026-12-09
 
 ### Added

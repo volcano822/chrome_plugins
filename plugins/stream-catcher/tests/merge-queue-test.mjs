@@ -13,6 +13,7 @@ const src = fs.readFileSync(new URL('../offscreen.js', import.meta.url).pathname
 const namingSrc = fs.readFileSync(new URL('../naming.js', import.meta.url).pathname, 'utf8');
 
 let pass = 0;
+let lastBlob = null; // 最近一次 createObjectURL 收到的对象，用来核对下载时的 MIME
 let fail = 0;
 const check = (name, ok, detail) => {
   if (ok) { pass++; console.log('PASS  ' + name + (detail ? '  -> ' + detail : '')); }
@@ -125,7 +126,7 @@ async function makeEnv({ withOpfs = true, delay = 6, playlists = [] } = {}) {
   };
 
   class StubURL extends URL {}
-  StubURL.createObjectURL = () => 'blob:stub';
+  StubURL.createObjectURL = (b) => { lastBlob = b; return 'blob:stub'; };
   StubURL.revokeObjectURL = () => {};
 
   const root = new FakeDir('root');
@@ -218,6 +219,19 @@ function readFile(dir, name) {
   const fin = env.messages.filter((m) => m.type === 'mergeFinished')[0];
   check('单任务：mergeFinished 带任务 id 与大小', fin && fin.id === 'T1' && fin.size === expected.length, fin && `${fin.id} ${fin.size}`);
   check('单任务：状态走到 saving', env.messages.some((m) => m.type === 'task' && m.task.status === 'saving' && m.task.id === 'T1'));
+  check('单任务：产物带 video/mp4 MIME（下载扩展名靠它）', !!lastBlob && lastBlob.type === 'video/mp4', lastBlob && lastBlob.type);
+}
+
+/* 1b. 纯 TS 分片：OPFS 取回的 File 没有 MIME，包一层后必须是 video/mp2t，否则下载会变成 .txt */
+{
+  const p = makePlaylist('tsu', 3);
+  const env = await makeEnv({ playlists: [p] });
+  env.ctx.enqueueTasks([{ id: 'TS1', url: p.playlist, title: '纯TS片', concurrency: 2 }]);
+  await waitSettled(env.messages, 1);
+
+  const fin = env.messages.filter((m) => m.type === 'mergeFinished')[0] || {};
+  check('TS 产品：文件名以 .ts 结尾', /\.ts$/.test(fin.filename || ''), fin.filename);
+  check('TS 产品：产物带 video/mp2t MIME', !!lastBlob && lastBlob.type === 'video/mp2t', lastBlob && lastBlob.type);
 }
 
 /* 2. 多任务串行 */
