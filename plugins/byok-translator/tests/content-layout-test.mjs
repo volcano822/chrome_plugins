@@ -89,7 +89,7 @@ try {
     if (tail) console.log('chrome: ' + tail);
     child.kill('SIGKILL');
     server.close();
-    rmSync(profile, { recursive: true, force: true });
+    try { rmSync(profile, { recursive: true, force: true }); } catch { /* 跳过时清理失败不影响结果 */ }
     process.exit(0);
   }
 
@@ -653,5 +653,14 @@ try {
   try { ws?.close(); } catch { /* ignore */ }
   child.kill('SIGKILL');
   server.close();
-  rmSync(profile, { recursive: true, force: true });
+  // Chrome 子进程可能比主进程晚退出并继续写盘，重试几次，最终失败也不再让测试报错。
+  for (let i = 0; i < 6; i += 1) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+      break;
+    } catch {
+      if (i === 5) break;
+      await sleep(200);
+    }
+  }
 }

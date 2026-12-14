@@ -88,9 +88,23 @@ export async function withBrowser(name, run, {extensionDir, windowSize, profile}
   } finally {
     if (browser.exitCode === null && !browser.signalCode) {
       const exit = once(browser, 'exit');
-      browser.kill();
+      browser.kill('SIGKILL');
       await exit;
     }
-    if (!profile) rmSync(temp, { recursive: true, force: true });
+    if (!profile) {
+      // 子进程（zygote/渲染进程）可能比主进程晚退出并继续写盘，直接 rm 会 ENOTEMPTY，重试几次并最终容忍失败。
+      for (let i = 0; i < 6; i += 1) {
+        try {
+          rmSync(temp, { recursive: true, force: true });
+          break;
+        } catch (error) {
+          if (i === 5) {
+            console.log(name + ': 临时目录清理失败（已忽略）: ' + error.code);
+            break;
+          }
+          await sleep(200);
+        }
+      }
+    }
   }
 }
