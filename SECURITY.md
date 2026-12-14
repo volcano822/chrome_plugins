@@ -8,7 +8,7 @@
 
 请不要通过公开 Issue 披露尚未修复的安全漏洞。使用 GitHub Private Vulnerability Reporting：
 
-https://github.com/volcano822/chrome_plugins/security/advisories/new
+<https://github.com/volcano822/chrome_plugins/security/advisories/new>
 
 报告建议包含：
 

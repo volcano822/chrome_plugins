@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BYOK word card demo</title>
+  <style>
+    body { margin: 0; padding: 56px; background: #f5f7fb; color: #111827; font: 16px/1.8 Georgia, serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 42px; background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; }
+    h1 { font: 700 24px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    p { font-size: 20px; line-height: 1.9; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Word card interaction</h1>
+    <p id="sentence">The company <span id="word">delivers</span> packages worldwide. It also delivers mail to nearby towns.</p>
+  </main>
+  <script>
+    (() => {
+      const classic = [
+        { id: 'bing', label: 'Bing 翻译（免 Key）', kind: 'classic', available: true },
+        { id: 'tencent', label: '腾讯交互翻译（免 Key）', kind: 'classic', available: true },
+        { id: 'volcengine', label: '火山翻译（免 Key）', kind: 'classic', available: true }
+      ];
+      const ai = [
+        { id: 'local', label: '本地翻译（Chrome 内置）', kind: 'ai', local: true, available: true },
+        { id: 'deepseek', label: 'DeepSeek', kind: 'ai', available: true },
+        { id: 'openai', label: 'OpenAI', kind: 'ai', available: true }
+      ];
+      const data = {
+        word: 'delivers',
+        lemma: 'delivers',
+        phonetic: '/dɪˈlɪvəz/',
+        definitions: [
+          { pos: 'v.', meaning: 'To bring or transport something to its destination.' },
+          { pos: 'v.', meaning: 'To hand over or surrender (someone or something) to another.' }
+        ],
+        example: 'The company delivers packages worldwide.',
+        context: 'The company delivers packages worldwide.'
+      };
+      const labelOf = (id) => {
+        const hit = [...classic, ...ai].find((item) => item.id === id);
+        return hit ? hit.label : 'Bing 翻译（免 Key）';
+      };
+      const translate = (items, provider) => {
+        const prefix = provider === 'tencent' ? '腾讯：' : provider === 'deepseek' ? 'DeepSeek：' : '';
+        const values = {
+          word: '递送；交付；提供',
+          def0: '把某物运送至目的地',
+          def1: '移交；交给',
+          ctx: '这家公司向全球递送包裹。',
+          ex: '这家公司向全球递送包裹。'
+        };
+        return items.map((item) => ({ id: item.id, text: prefix + (values[item.id] || item.text) }));
+      };
+      window.__wordDemo = { classic, ai, data, translate };
+      window.chrome = {
+        runtime: {
+          lastError: null,
+          sendMessage(message, callback) {
+            setTimeout(() => {
+              if (message.type === 'byok:page-config') {
+                callback({
+                  ok: true,
+                  settings: { provider: 'bing', targetLang: 'zh-CN' },
+                  providerLabel: 'Bing 翻译（免 Key）',
+                  engines: { current: 'bing', classic, ai }
+                });
+                return;
+              }
+              if (message.type === 'byok:word-data') {
+                callback({ ok: true, data });
+                return;
+              }
+              if (message.type === 'byok:translate-quick') {
+                const provider = message.provider || 'bing';
+                callback({
+                  ok: true,
+                  items: translate(message.items || [], provider),
+                  meta: { provider: labelOf(provider) }
+                });
+                return;
+              }
+              callback({ ok: true });
+            }, 20);
+          }
+        }
+      };
+    })();
+  </script>
+  <script src="/selection.js"></script>
+</body>
+</html>

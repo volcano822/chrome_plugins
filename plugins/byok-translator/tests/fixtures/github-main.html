@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub main content fixture</title>
+  <link rel="stylesheet" href="/content.css">
+  <style>
+    body { margin: 0; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1f2328; }
+    main { display: block; }
+    .site-header, .repo-nav, .sidebar, .site-footer { padding: 12px 24px; background: #f6f8fa; }
+    .repo-nav { display: flex; gap: 12px; }
+    .repo-nav a { white-space: nowrap; }
+    .file-list { width: 760px; margin: 16px auto; border: 1px solid #d0d7de; }
+    .file-list table { width: 100%; border-collapse: collapse; }
+    .file-list td { padding: 8px; border-top: 1px solid #d0d7de; }
+    .readme-column { width: 760px; margin: 0 auto; }
+    .markdown-body { width: 100%; }
+    .markdown-body p, .markdown-body li { margin: 12px 0; }
+    .flex-column { display: flex; flex-direction: column; width: 600px; gap: 8px; }
+    .flex-row { display: flex; flex-direction: row; width: 600px; gap: 8px; flex-wrap: nowrap; }
+  </style>
+</head>
+<body>
+  <main id="repo-main">
+    <header class="site-header" id="site-header">
+      <p>Site header text should never be translated by the extension.</p>
+    </header>
+    <nav class="repo-nav" id="repo-nav" aria-label="Repository">
+      <a href="#readme">Code</a>
+      <a href="#readme">Issues</a>
+      <a href="#readme">Pull requests</a>
+      <a href="#readme">Actions</a>
+    </nav>
+    <section class="file-list" id="file-list">
+      <table class="OverviewTable">
+        <tbody>
+          <tr><td><a href="#readme">plugins/</a></td><td>feat: prepare release</td></tr>
+          <tr><td><a href="#readme">chrome-2025-favorites/</a></td><td>feat: add favorites</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <div class="readme-column">
+      <article class="markdown-body" id="readme">
+        <h1>Chrome Plugins</h1>
+        <p id="readme-intro">This is the main README paragraph. It has enough text to be translated and should stay inside the article column.</p>
+        <ul id="readme-list">
+          <li id="list-item-1">First list item with enough text to translate.</li>
+          <li id="list-item-2"><div class="item-body">Second list item with enough text to translate.</div></li>
+        </ul>
+        <blockquote id="quote"><p id="quote-text">A quoted paragraph inside the README should keep its blockquote structure.</p></blockquote>
+        <details id="details"><summary id="details-summary">Details summary text for the README.</summary><p id="details-body">Details body paragraph with enough text to translate.</p></details>
+        <table id="readme-table"><tbody><tr><td id="readme-cell">A table cell with enough text to translate.</td><td id="readme-cell-2">Another table cell with enough text.</td></tr></tbody></table>
+        <div class="flex-column" id="flex-column">
+          <p id="flex-column-text">This paragraph sits in a flex column and must stretch to the full column width.</p>
+        </div>
+        <div class="flex-row" id="flex-row">
+          <p id="flex-row-text">This paragraph sits in a flex row; its translation must not collapse to one character.</p>
+        </div>
+      </article>
+    </div>
+    <aside class="sidebar" id="sidebar"><p>Sidebar text should not be translated.</p></aside>
+  </main>
+  <footer class="site-footer" id="site-footer"><p>Footer text should not be translated.</p></footer>
+</body>
+</html>

@@ -1,0 +1,71 @@
+/* 侧边栏宽度和间距。 */
+body.byok-sidepanel {
+  width: auto;
+  max-width: 640px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 16px;
+  background: var(--bg);
+}
+
+@media (max-width: 340px) {
+  body.byok-sidepanel,
+  .card {
+    padding: 10px;
+  }
+
+  .choice-row,
+  .appearance-row,
+  .action-row {
+    gap: 7px;
+  }
+
+  .field {
+    gap: 4px;
+  }
+
+  .site-fields:has(#memoryCustom:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .site-fields:has(#memoryCustom:not([hidden])) .field {
+    grid-column: 1 / -1;
+  }
+
+  #memoryCustom {
+    width: 100%;
+  }
+
+  .field select,
+  .segmented button {
+    padding-inline: 2px;
+  }
+
+  .primary {
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 279px) {
+  .choice-row,
+  .appearance-row,
+  .action-row {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .privacy-badge {
+    display: none;
+  }
+}
+
+@media (min-width: 520px) {
+  body.byok-sidepanel {
+    padding: 18px 20px;
+  }
+
+  .subtitle {
+    max-width: 360px;
+  }
+}

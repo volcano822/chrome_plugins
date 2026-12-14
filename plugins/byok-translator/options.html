@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BYOK翻译 · 设置</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="content.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <span class="brand-mark" aria-hidden="true">译</span>
+      <div class="brand-copy">
+        <p class="eyebrow">设置</p>
+        <h1>BYOK翻译</h1>
+        <p class="lead">默认使用 Chrome 内置翻译，正文在本机处理。切换引擎后，扩展直接请求你选择的服务。</p>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="设置分区">
+      <span class="toc-title">设置分区</span>
+      <a href="#provider-settings">翻译引擎</a>
+      <a href="#preferences">翻译偏好</a>
+      <a href="#privacy-settings">隐私保护</a>
+      <a href="#sites">自动翻译</a>
+      <a href="#glossary">术语库</a>
+      <a href="#data">数据与导出</a>
+      <a href="#developer">开发者模式</a>
+      <a href="#privacy">处理说明</a>
+      <div class="toc-note">
+        <strong>密钥保存在本机</strong>
+        <span>不同步到浏览器账号。</span>
+      </div>
+    </nav>
+
+    <section class="panel" id="provider-settings">
+      <h2><span class="panel-step" aria-hidden="true">01</span>翻译引擎</h2>
+
+      <div class="mode-switch" role="group" aria-label="翻译模式">
+        <button type="button" class="segment active" data-mode="ai" aria-pressed="true">AI 翻译</button>
+        <button type="button" class="segment" data-mode="classic" aria-pressed="false">传统翻译</button>
+      </div>
+      <p class="hint mode-hint" id="modeHint">可选 Chrome 内置翻译、本机模型或云端模型。</p>
+
+      <label class="field">
+        <span class="label">提供商</span>
+        <select id="provider"></select>
+      </label>
+
+      <div id="baseUrlBlock">
+        <label class="field">
+          <span class="label">接口地址（Base URL）</span>
+          <input id="baseUrl" type="url" spellcheck="false" placeholder="https://api.example.com/v1" aria-describedby="baseUrlHint">
+        </label>
+        <p class="hint" id="baseUrlHint">AI 接口需兼容 OpenAI Chat Completions。传统翻译使用固定地址。</p>
+      </div>
+
+      <div id="modelBlock">
+        <label class="field">
+          <span class="label">模型</span>
+          <input id="model" type="text" spellcheck="false" list="modelList" placeholder="模型名称">
+          <datalist id="modelList"></datalist>
+        </label>
+      </div>
+
+      <div id="credentialBlock">
+      <div class="field">
+        <span class="label" id="keyLabel">API Key</span>
+        <div class="key-row">
+          <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴 API Key" aria-describedby="keyHint">
+          <button id="toggleKey" type="button" class="ghost">显示</button>
+        </div>
+      </div>
+
+      <div class="field" id="secretField" hidden>
+        <span class="label" id="secretLabel">密钥</span>
+        <div class="key-row">
+          <input id="secretKey" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴应用密钥" aria-describedby="keyHint">
+          <button id="toggleSecret" type="button" class="ghost">显示</button>
+        </div>
+      </div>
+
+      <div class="credential-actions">
+        <button id="saveKey" type="button" class="ghost">保存凭证</button>
+        <span class="credential-note">“测试连接”不会保存密钥，测试请求可能计费。</span>
+      </div>
+      <p class="hint" id="keyHint">尚未保存密钥。</p>
+      </div>
+
+      <div class="field" id="scopeField">
+        <span class="label">保存方式</span>
+        <div class="radios">
+          <label><input type="radio" name="keyScope" value="local" checked> 本机长期保存</label>
+          <label><input type="radio" name="keyScope" value="session"> 仅本次浏览器会话</label>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="testBtn" type="button" class="primary">测试连接</button>
+        <span id="testResult" class="test-result" role="status" aria-live="polite"></span>
+      </div>
+      <p class="hint" id="providerDoc"></p>
+    </section>
+
+    <section class="panel" id="preferences">
+      <h2><span class="panel-step" aria-hidden="true">02</span>翻译偏好</h2>
+
+      <label class="field">
+        <span class="label">目标语言</span>
+        <select id="targetLang"></select>
+      </label>
+
+      <label class="check-row">
+        <input id="skipTargetLanguage" type="checkbox" disabled>
+        <span>
+          <strong>跳过目标语言段落</strong>
+          <em>在本机识别段落语言，减少重复译文和请求。下次翻译网页时生效，不影响划词。关闭后，Chrome 内置翻译仍会跳过同语种段落。</em>
+        </span>
+      </label>
+      <p id="skipResult" class="hint" role="alert"></p>
+
+      <label class="field">
+        <span class="label">显示方式</span>
+        <select id="mode">
+          <option value="bilingual">双语对照</option>
+          <option value="translation">仅译文</option>
+          <option value="hover">悬停显示译文</option>
+        </select>
+      </label>
+      <p class="hint">“仅译文”会保留链接、按钮、代码等复杂内容的原文。“悬停”会先翻译，鼠标移入时再显示。</p>
+
+      <div class="field">
+        <span class="label" id="styleLabel">译文样式</span>
+        <div class="mode-switch appearance" id="translationStyle" role="radiogroup" aria-labelledby="styleLabel"></div>
+      </div>
+      <div class="field">
+        <span class="label" id="scaleLabel">译文字号</span>
+        <div class="mode-switch appearance" id="translationScale" role="radiogroup" aria-labelledby="scaleLabel"></div>
+      </div>
+      <div class="field">
+        <span class="label">双语预览</span>
+        <div id="stylePreview">
+          <span lang="en">A good book opens a new world.</span>
+          <span class="byok-tr-wrapper">好书带你走进新世界。</span>
+        </div>
+      </div>
+      <p class="hint" role="alert" id="styleResult"></p>
+
+      <label class="check-row">
+        <input id="residentAccess" type="checkbox">
+        <span>
+          <strong>在所有网站启用悬浮球和划词</strong>
+          <em>默认仅在翻译过的网页和自动翻译站点启用。开启后需授权所有 HTTP 和 HTTPS 网站，刷新网页生效。关闭后部分站点或接口可能需重新授权。</em>
+        </span>
+      </label>
+      <p id="accessResult" class="hint" role="status"></p>
+      <label class="check-row floating-row">
+        <input id="floatingBall" type="checkbox" checked>
+        <span>
+          <strong>显示页面悬浮球</strong>
+          <em>点击页面右侧的悬浮球翻译，再次点击还原。</em>
+        </span>
+      </label>
+
+      <div class="field">
+        <span class="label">每批字符数</span>
+        <input id="maxChars" type="number" min="400" max="8000" step="100">
+      </div>
+      <p class="hint">默认每批 1800 个字符。数值越小，请求通常越多。</p>
+
+      <div class="field">
+        <span class="label">并发请求数</span>
+        <input id="concurrency" type="number" min="1" max="4" step="1">
+      </div>
+      <p class="hint">默认 2。频繁遇到限流时可改为 1。</p>
+
+      <div class="field">
+        <span class="label">单页字符上限</span>
+        <input id="pageCharBudget" type="number" min="5000" max="1000000" step="1000">
+      </div>
+      <p class="hint">每轮默认 12 万字符。外部请求重试也计入。实际费用以服务商账单为准。</p>
+    </section>
+
+    <section class="panel" id="privacy-settings">
+      <h2><span class="panel-step" aria-hidden="true">03</span>隐私保护</h2>
+
+      <label class="check-row">
+        <input id="masking" type="checkbox" checked>
+        <span>
+          <strong>发送前本地脱敏</strong>
+          <em id="maskingNote">仅对 AI 接口生效。发送前用占位符替换可识别的邮箱、电话、证件号和密钥等，收到译文后还原。传统翻译不脱敏。</em>
+        </span>
+      </label>
+
+      <label class="check-row">
+        <input id="tencentUrlText" type="checkbox">
+        <span>
+          <strong>允许腾讯翻译把正文放进 URL</strong>
+          <em>默认关闭。腾讯要求把正文放进请求地址，服务商可能记录该地址。Bing 和火山通过请求体发送正文。</em>
+        </span>
+      </label>
+
+      <label class="check-row">
+        <input id="onlineDictionary" type="checkbox">
+        <span>
+          <strong>允许联网查词</strong>
+          <em>开启后，点击查词会将单词和候选词形发给 api.dictionaryapi.dev。设为「仅 Chrome 本机」的站点始终禁止联网查词。</em>
+        </span>
+      </label>
+      <label class="check-row">
+        <input id="remoteContext" type="checkbox">
+        <span>
+          <strong>允许其他翻译引擎接收单词语境</strong>
+          <em>查词时，将所在句子发给所选的非 Chrome 引擎。最多 320 个字符，可能包含未选中的内容。词典只接收单词和词形。</em>
+        </span>
+      </label>
+      <p class="hint" id="privacyResult" role="alert"></p>
+      <ul class="facts">
+        <li>扩展后台用密钥向服务商验证身份，网页无法直接读取扩展存储。</li>
+        <li>网页脚本可以读取插入页面的译文。调试日志也可能包含原文和译文。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="sites">
+      <h2><span class="panel-step" aria-hidden="true">04</span>自动翻译站点</h2>
+      <div class="site-head">
+        <span id="siteMeta" class="site-meta" role="status" aria-live="polite">已配置 0 个站点</span>
+        <button id="addSiteBtn" type="button" class="primary">添加站点</button>
+      </div>
+      <div id="siteList" class="site-list"></div>
+      <p class="hint">列表显示已授权的接收方。只有本站实际引擎和接口与授权一致时才自动翻译正文。请在本站弹窗查看状态或重新授权。旧版规则仅限 Chrome 内置翻译。</p>
+    </section>
+
+    <section class="panel" id="glossary" aria-labelledby="glossaryTitle">
+      <div class="term-bar">
+        <h2 id="glossaryTitle"><span class="panel-step" aria-hidden="true">05</span>术语库</h2>
+        <label class="term-toggle"><input type="checkbox" id="termEnabled" disabled>启用术语库</label>
+      </div>
+      <p>英文按完整单词匹配，不区分大小写。长词优先，同名词依次使用本站、全局、预置译法。</p>
+      <p class="hint">下次划词翻译时生效，不影响联网查词。已翻译的网页可手动更新受影响段落。</p>
+      <fieldset id="termFields" disabled translate="no">
+        <h3 id="termPresetTitle">预置术语 <span class="term-limit">英语 → 简体中文</span></h3>
+        <div id="termPresets" class="radios" role="group" aria-labelledby="termPresetTitle"></div>
+        <h3>自定义术语 <span class="term-limit" id="termUsage"></span></h3>
+        <form id="termForm" novalidate autocomplete="off" spellcheck="false">
+          <div class="term-bar">
+            <label class="term-language">译为<select id="termLang"></select></label>
+            <label class="term-origin">站点<input id="termOrigin" type="text" placeholder="留空为全局" dir="ltr" aria-describedby="termOriginHint"></label>
+            <button type="button" id="termBatchMode" class="link-btn" aria-controls="termBatchRow" aria-expanded="false">批量粘贴</button>
+          </div>
+          <p id="termOriginHint" class="hint">填写 https://docs.example.com 可限定站点，端口不同的站点需分别添加。</p>
+          <div id="termSingleRow" class="term-pair">
+            <label>原文<input id="termSource" type="text" placeholder="pull request" dir="auto"></label>
+            <label>固定译文<input id="termTarget" type="text" placeholder="拉取请求" dir="auto"></label>
+          </div>
+          <div id="termBatchRow" hidden>
+            <label for="termBatch">从表格粘贴两列，每行一条，原文和译文用制表符隔开。无需表头。</label>
+            <textarea id="termBatch" rows="4" placeholder="pull request&#9;拉取请求&#10;code review&#9;代码评审"></textarea>
+          </div>
+          <div class="term-bar">
+            <span class="term-limit">原文最多 80 字，译文最多 160 字</span>
+            <div class="term-buttons">
+              <button id="termCancel" type="button" class="ghost" hidden>取消</button>
+              <button id="termSubmit" type="submit" class="primary">添加术语</button>
+            </div>
+          </div>
+        </form>
+        <div class="term-bar term-files">
+          <div class="term-buttons">
+            <select id="termFormat" aria-label="术语导出格式">
+              <option value="tsv">TSV</option>
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+            </select>
+            <button type="button" id="termExport" class="ghost">导出自定义术语</button>
+          </div>
+          <input id="termFile" type="file" accept=".tsv,.csv,.json" hidden>
+          <button type="button" id="termImport" class="ghost" aria-haspopup="dialog">导入术语文件</button>
+        </div>
+        <p class="hint term-file-hint">支持 UTF-8 编码的 TSV、CSV 和 JSON。文件包含站点信息，导入前可预览冲突。</p>
+        <p id="termStatus" role="status" class="hint"></p>
+        <div class="term-bar term-filter">
+          <select id="termGroup" aria-label="筛选术语分组">
+            <option value="">全部术语</option>
+            <option value="custom">自定义术语</option>
+          </select>
+          <input id="termSearch" type="text" autocomplete="off" spellcheck="false" aria-label="搜索所有语言的术语和站点" placeholder="搜索原文、译文或站点">
+          <span id="termCount" role="status"></span>
+        </div>
+        <div id="termList" role="list" aria-label="术语列表"></div>
+      </fieldset>
+      <dialog id="termPreview" class="site-dialog" aria-labelledby="termPreviewTitle" aria-describedby="termSummary" translate="no">
+        <div class="site-dialog-head">
+          <div>
+            <h2 id="termPreviewTitle">预览导入的术语</h2>
+            <p id="termSummary" class="site-dialog-lead"></p>
+          </div>
+        </div>
+        <ul id="termPreviewList" aria-label="文件词条" tabindex="0"></ul>
+        <div id="termConflict" class="radios">
+          <label><input type="checkbox" id="termOverwrite">用文件译法替换冲突项，未勾选时跳过</label>
+        </div>
+        <div class="actions site-dialog-actions">
+          <button id="termImportCancel" type="button" class="ghost" autofocus>取消</button>
+          <button id="termImportConfirm" type="button" class="primary">确认导入</button>
+        </div>
+      </dialog>
+      <button type="button" class="ghost" id="termRetry" hidden>重新加载术语库</button>
+      <p class="hint">术语库仅保存在本机。译文会写入网页，请勿填写密钥等敏感内容。</p>
+    </section>
+
+    <section class="panel" id="data">
+      <h2><span class="panel-step" aria-hidden="true">06</span>数据与导出</h2>
+      <p>翻译记忆默认关闭。可在弹窗或侧边栏的「本站设置」中选择保留 1–30 天。记忆仅用于网页翻译，保存在本机的译文可能包含个人信息。隐身窗口不读写记忆。</p>
+      <div class="actions">
+        <button id="exportBtn" type="button" class="ghost">导出设置（不含密钥）</button>
+        <button id="clearMemory" type="button" class="ghost">关闭并清除全部翻译记忆</button>
+        <button id="clearBtn" type="button" class="danger">清除全部本地数据</button>
+      </div>
+      <p class="hint" id="memoryResult" role="status"></p>
+      <p class="hint">导出文件包含接口地址、模型、翻译偏好和自动翻译规则，不含密钥、术语库和翻译记忆。</p>
+    </section>
+
+    <section class="panel" id="developer">
+      <h2><span class="panel-step" aria-hidden="true">07</span>开发者模式</h2>
+
+      <p class="debug-warning" role="alert" id="debugWarning">日志可能包含页面原文、译文和个人信息。复制或导出前请检查内容。关闭开发者模式会立即清空扩展内的日志。</p>
+
+      <div class="debug-toggle">
+        <div class="debug-toggle-copy">
+          <strong>记录调试日志</strong>
+          <p>默认关闭。开启后记录翻译和查词的完整请求与响应，隐藏可识别的凭据。</p>
+        </div>
+        <label class="debug-switch" for="debugMode">
+          <input id="debugMode" type="checkbox" aria-describedby="debugWarning debugHelp">
+          <span id="debugState" class="debug-switch-state" aria-live="polite">已关闭</span>
+        </label>
+      </div>
+
+      <div class="debug-console" aria-labelledby="debugConsoleTitle">
+        <div class="debug-console-head">
+          <div>
+            <span class="debug-kicker">调试日志</span>
+            <strong id="debugConsoleTitle">最近记录</strong>
+          </div>
+          <span id="debugMeta" class="debug-meta" role="status" aria-live="polite">调试日志已关闭</span>
+        </div>
+        <div class="debug-toolbar">
+          <span class="debug-toolbar-note">最近 7 天 · 约 1 MB · 重启浏览器即清空</span>
+          <span class="debug-actions">
+            <button id="debugRefresh" type="button" class="ghost">刷新</button>
+            <button id="debugExport" type="button" class="ghost">导出</button>
+            <button id="debugCopy" type="button" class="ghost">复制</button>
+            <button id="debugClear" type="button" class="ghost">清空</button>
+          </span>
+        </div>
+        <div id="debugLog" class="debug-log" role="log" aria-label="最近调试日志"></div>
+      </div>
+
+      <div class="debug-help" id="debugHelp">
+        <strong>如何查看完整内容</strong>
+        <p>翻译或查词后点“刷新”，展开“请求与响应”查看请求方法、完整 URL（含查询参数）、可读取的请求头和响应头、请求体、状态码和响应体。Chrome 内置翻译记录输入和输出。</p>
+        <p>复制和导出会读取最新日志，包含未展开的详情。日志保存在本次浏览器会话中，超过 1 MB 时先删除最旧的整条记录。最新一条尽量完整保留，受浏览器存储空间限制。</p>
+        <p class="debug-location"><strong>控制台位置</strong>　扩展的 Service Worker 控制台只显示摘要。网页控制台不显示日志。</p>
+      </div>
+    </section>
+
+    <section class="panel privacy-detail" id="privacy">
+      <h2><span class="panel-step" aria-hidden="true">08</span>数据处理说明</h2>
+
+      <h3>密钥如何保存</h3>
+      <p>密钥保存在本机，可长期保存或在退出浏览器时清除。能访问浏览器用户目录的人可能读到密钥，建议使用单独限额的 API Key。</p>
+
+      <h3>谁会收到文本</h3>
+      <p>Chrome 内置翻译在本机处理正文。其他引擎直接接收待译文本。扩展不设中转服务器，不收集浏览历史或设备指纹。</p>
+
+      <h3>发送哪些内容</h3>
+      <p>“正文”和“全页”随滚动翻译屏幕附近的文字。自动翻译仅处理正文。手动选择“全页”后，导航和侧栏等区域的文字也可能发给所选引擎。</p>
+      <p>选择“按段”后，按住 Shift 并将鼠标停在段落上才请求翻译该段。划词翻译使用选中文字，联网查词和发送语境需单独开启。</p>
+      <p>扩展不额外发送网页地址和标题，但待译文字可能包含这些信息。</p>
+
+      <h3>如何处理敏感页面</h3>
+      <p>脱敏可能漏掉人名、地址和业务信息。在「本站设置」选择「仅 Chrome 本机」并点「应用引擎」，可阻止联网翻译、精译和查词。建议同时关闭翻译记忆和调试日志。</p>
+    </section>
+
+    <footer>
+      <span id="version"></span>
+      <span class="footer-links">
+        <a href="https://github.com/volcano822/chrome_plugins" target="_blank" rel="noreferrer">源码</a>
+        <button type="button" id="feedbackBtn" class="link-btn">反馈</button>
+      </span>
+    </footer>
+  </main>
+
+  <dialog id="siteDialog" class="site-dialog" aria-labelledby="siteDialogTitle" aria-describedby="siteDialogLead">
+    <form id="siteForm" novalidate>
+      <header class="site-dialog-head">
+        <div>
+          <p class="eyebrow">自动翻译</p>
+          <h2 id="siteDialogTitle">添加站点</h2>
+          <p id="siteDialogLead" class="site-dialog-lead">自动翻译仅匹配指定协议、域名和端口。</p>
+        </div>
+        <button id="siteCancel" type="button" class="site-dialog-close" aria-label="关闭添加站点">×</button>
+      </header>
+      <label class="field site-dialog-field">
+        <span class="label">站点域名</span>
+        <input id="siteInput" type="text" inputmode="url" spellcheck="false" autocomplete="off" autofocus placeholder="example.com" aria-describedby="siteInputHint siteError">
+      </label>
+      <p class="hint site-dialog-hint" id="siteInputHint">每个域名可添加一条规则。默认使用 HTTPS，忽略网页路径和参数。</p>
+      <p id="siteError" class="site-dialog-error" role="alert" hidden></p>
+      <div class="actions site-dialog-actions">
+        <button id="siteSubmit" type="submit" class="primary">添加并授权</button>
+        <button id="siteClose" type="button" class="ghost">取消</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

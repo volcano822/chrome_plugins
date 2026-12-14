@@ -1,0 +1,38 @@
+<!-- 模拟腾讯云方案页。首屏是 banner，模块标题在 header 中，唯一可见的 main 是底部操作区。 -->
+<style>
+  #hero, #hero .inner { height:480px; overflow:hidden; box-sizing:border-box }
+  #hero .inner { display:flex; padding-top:62px }
+  #hero .intro { width:500px; padding-top:80px; font:14px/normal sans-serif }
+  #hero h1 { white-space:nowrap; overflow:hidden; font:42px/52px sans-serif; margin:0 }
+  #hero p { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+    font:16px/28px sans-serif; margin:20px 0 0 }
+  #hero .actions { margin-top:40px; line-height:44px }
+</style>
+<header><nav>产品导航</nav><p>个人账号</p></header>
+<aside hidden><main>移动版菜单</main></aside>
+<div id="product">
+  <div id="hero" role="banner">
+    <div class="inner"><div class="intro">
+      <h1><span>腾讯云小程序解决方案</span></h1>
+      <p>为小程序提供从 AI Coding、Agent 能力、后端云资源到开发模型的一站式解决方案。</p>
+      <div class="actions"><a href="#features">开始使用</a><a href="#help">前往咨询</a></div>
+    </div></div>
+  </div>
+  <div id="features">
+    <header><h2>云开发 CloudBase：AI-Native 的小程序开发平台</h2></header>
+    <ul role="tablist"><li>专为小程序打造</li><li>支持平台集成</li></ul>
+    <section>
+      <div><header>
+        <h2>云开发 CloudBase</h2>
+        <div><span>为小程序开发和运行而设计，提供身份认证、数据库、云函数与容器和文件存储等能力。</span><span><a href="#try">立即体验</a></span></div>
+      </header></div>
+      <p hidden>隐藏副本</p><p aria-hidden="true">隐藏面板</p>
+      <p contenteditable>编辑草稿</p><p id="transient">即将隐藏</p>
+      <aside><p>咨询记录</p></aside><div role="dialog"><p>账户详情</p></div>
+    </section>
+  </div>
+  <div><p>其他账户信息</p></div>
+  <div style="margin-top:3000px"><header><h2 id="more">更多应用场景</h2></header><p>运行环境说明</p></div>
+  <div><main><div>快速上手</div><div>准备好体验云服务了吗？</div><div><a href="#signup">立即注册</a></div></main></div>
+</div>
+<footer><p>联系我们</p></footer>

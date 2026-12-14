@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>BYOK翻译 · 侧边栏</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body class="byok-sidepanel">
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">译</span>
+      <div class="brand-copy">
+        <h1>BYOK翻译</h1>
+        <p class="subtitle" id="siteHost">正在读取当前页面…</p>
+      </div>
+    </div>
+    <span class="privacy-badge" id="privacyBadge">密钥本机保存</span>
+  </header>
+
+  <section class="card action-card">
+    <div class="choice-row">
+      <h2 id="scopeLabel">本页范围</h2>
+      <div class="segmented" id="scopeGroup" role="group" aria-labelledby="scopeLabel" aria-describedby="siteNote">
+        <button type="button" data-scope="main" aria-pressed="true">正文</button>
+        <button type="button" data-scope="full" aria-pressed="false">全页</button>
+        <button type="button" data-scope="point" aria-pressed="false">按段</button>
+      </div>
+    </div>
+    <div id="accessNote" hidden>
+      <p class="site-note" id="accessScope">可刷新网页后从扩展图标重试。也可授权访问当前协议和主机的所有端口，授权持续有效，可在 Chrome 扩展详情中撤销。</p>
+      <button type="button" class="linkish" id="grantAccess" aria-describedby="accessScope" disabled>授权并重试</button>
+    </div>
+    <div class="scope-tools">
+      <p class="site-note" id="siteNote" aria-live="polite"></p>
+      <button type="button" class="linkish" id="pickRegion" disabled>选区域</button>
+    </div>
+    <div class="scope-tools" hidden>
+      <p class="site-note" id="readingInfo"></p>
+      <button type="button" class="linkish" id="resetRegions">重置区域</button>
+    </div>
+    <div class="scope-tools" hidden>
+      <p class="site-note">术语库已更新</p>
+      <button type="button" class="linkish" id="refreshTerms">更新受影响段落</button>
+    </div>
+    <div class="action-row">
+      <label class="field">
+        <span>译为</span>
+        <select id="targetLang"></select>
+      </label>
+      <button id="translateBtn" class="primary" type="button" disabled>翻译正文</button>
+    </div>
+
+    <div class="status-row">
+      <div class="status-line" id="statusLine" role="status" aria-live="polite">正在读取设置…</div>
+      <button type="button" class="linkish" id="retryFailed" hidden>重试失败段落</button>
+      <button id="restoreBtn" class="linkish" type="button" hidden>还原原文</button>
+    </div>
+
+    <label class="switch-row">
+      <input type="checkbox" id="autoToggle" disabled>
+      <span>以后自动翻译此站正文</span>
+    </label>
+  </section>
+
+  <section class="card">
+    <div class="choice-row">
+      <h2 id="modeLabel">显示方式</h2>
+      <div class="segmented" id="modeGroup" role="group" aria-labelledby="modeLabel" aria-describedby="modeNote">
+        <button type="button" data-mode="bilingual" aria-pressed="false">对照</button>
+        <button type="button" data-mode="translation" aria-pressed="false" title="含链接、按钮或代码等复杂内容的段落保留双语">仅译文</button>
+        <button type="button" data-mode="hover" aria-pressed="false" title="先翻译，悬停时再显示译文">悬停</button>
+      </div>
+    </div>
+    <p class="site-note" id="modeNote" hidden></p>
+    <div class="appearance-row">
+      <label class="field">
+        <span>译文样式</span>
+        <select id="translationStyle"></select>
+      </label>
+      <label class="field">
+        <span>字号</span>
+        <select id="translationScale"></select>
+      </label>
+    </div>
+  </section>
+
+  <section class="card provider-card">
+    <div class="provider-row">
+      <div>
+        <div class="provider-name" id="providerName">—</div>
+        <div class="provider-model" id="providerModel"></div>
+      </div>
+      <button id="optionsBtn" class="ghost" type="button">设置</button>
+    </div>
+    <div class="key-line" id="keyLine">正在读取引擎设置…</div>
+    <details id="siteSettings" hidden>
+      <summary>本站设置<span id="siteSummary"></span></summary>
+      <p class="site-note" id="siteOrigin" dir="ltr"></p>
+      <div class="site-fields">
+        <label class="field">本站引擎
+          <select id="siteEngine" aria-describedby="siteReceiver engineNote"></select>
+        </label>
+        <button id="saveEngine" type="button" class="ghost">应用引擎</button>
+      </div>
+      <p class="site-note" id="siteReceiver"></p>
+      <p class="site-note" id="engineNote">更换引擎会还原本站页面，需重新开始翻译。自动翻译须单独授权。</p>
+      <div class="site-fields">
+        <label class="field">翻译记忆
+          <select id="memoryDays" aria-describedby="memoryNote">
+            <option value="0">关闭</option>
+            <option value="7">7 天</option>
+            <option value="30">30 天</option>
+            <option value="custom">自定义</option>
+          </select>
+        </label>
+        <input id="memoryCustom" type="number" aria-label="保留天数" min="1" max="30" step="1" placeholder="1–30" required hidden>
+        <button id="saveMemory" type="button" class="ghost">保存期限</button>
+      </div>
+      <p class="site-note" id="memoryNote">仅在本机保存网页译文，可能含个人信息。开启或改期从下次翻译生效。改期或关闭立即清除旧记忆，已显示的译文保留到还原原文。</p>
+      <p class="site-note" id="siteResult" role="status"></p>
+    </details>
+    <details id="pageUsage" hidden>
+      <summary>本页用量<span id="pageCost">费用未知</span></summary>
+      <p class="site-note" id="usageNote"></p>
+      <dl id="pageCounters" hidden>
+        <dt>本机</dt><dd id="localSegments"></dd>
+        <dt>记忆命中</dt><dd id="memoryHits"></dd>
+        <dt>网页外发</dt><dd id="remoteChars"></dd>
+        <dt>网页请求</dt><dd id="remoteRequests"></dd>
+        <dt>网页预算剩余</dt><dd id="remainingChars"></dd>
+        <dt>精译外发</dt><dd id="precisionChars"></dd>
+      </dl>
+      <details id="estimate" hidden>
+        <summary>估算网页费用</summary>
+        <p class="site-note" id="usageModel"></p>
+        <p class="site-note">每百万 token 单价（元），仅用于本轮网页估算，不保存。</p>
+        <div class="site-fields">
+          <label class="field">输入<input id="inputPrice" type="number" min="0" step="any" autocomplete="off"></label>
+          <label class="field">输出<input id="outputPrice" type="number" min="0" step="any" autocomplete="off"></label>
+        </div>
+      </details>
+    </details>
+  </section>
+
+  <footer>
+    <span id="statsLine">累计 0 次请求</span>
+    <span class="footer-links">
+      <a href="options.html#glossary" target="_blank" rel="noopener">术语库</a>
+      <span class="dot" aria-hidden="true">·</span>
+      <a href="#" id="privacyLink">数据处理说明</a>
+    </span>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

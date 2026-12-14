@@ -16,13 +16,11 @@
 3. 阅读目标插件的 `README.md`、`manifest.json` 和现有测试。
 4. 只修改相关插件及必要的仓库级配置。
 5. 提交前在仓库根目录运行：
-
    ```bash
    npm run validate
    npm run check
    npm test
    ```
-
 6. 在 Chrome 中加载目标插件目录，人工检查受影响的交互。加载路径应类似 `plugins/stream-catcher/`，不是仓库根目录。
 
 也可仅检查一个 workspace，例如：

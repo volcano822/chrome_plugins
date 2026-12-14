@@ -1,0 +1,34 @@
+{
+  "name": "byok-translator",
+  "version": "1.0.0",
+  "description": "Translate articles, pages, paragraphs and selections with built-in and personal glossaries using Chrome, local models, cloud AI or traditional services.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "check": "node --check background.js && node --check ball.js && node --check selection.js && node --check content.js && node --check popup.js && node --check options.js && node --check feedback-dialog.js && node --check lib/providers.js && node --check lib/settings.js && node --check lib/sensitive-text.js && node --check lib/privacy.js && node --check lib/text.js && node --check lib/prompt.js && node --check lib/classic.js && node --check lib/feedback.js && node --check lib/debug.js && node --check lib/debug-session.js && node --check lib/word.js && node --check lib/builtin-terms.js && node --check lib/glossary.js && node --check lib/term-tokens.js && node --check lib/glossary-ui.js && node --check lib/reading-rules.js && node --check lib/region-selectors.js && node --check lib/card-regions.js && node --check lib/region-picker.js && node --check lib/site-reading.js && node --check lib/glossary-io.js && node --check lib/translation-memory.js",
+    "test": "node tests/providers-test.mjs && node tests/settings-test.mjs && node tests/privacy-test.mjs && node tests/text-test.mjs && node tests/prompt-test.mjs && node tests/classic-test.mjs && node tests/background-flow-test.mjs && node tests/feedback-test.mjs && node tests/debug-test.mjs && node tests/word-test.mjs && node tests/site-policy-test.mjs && node tests/content-layout-test.mjs && node tests/article-list-test.mjs && node tests/selection-ui-test.mjs && node tests/options-ui-test.mjs && node tests/style-ui-test.mjs && node tests/builtin-terms-test.mjs && node tests/glossary-test.mjs && node tests/glossary-local-test.mjs && node tests/glossary-ui-test.mjs && node tests/reading-rules-test.mjs && node tests/reading-dynamic-test.mjs && node tests/region-picker-test.mjs && node tests/region-position-test.mjs && node tests/card-links-test.mjs && node tests/site-reading-test.mjs && node tests/live-page-probe-test.mjs && node tests/glossary-io-test.mjs && node tests/paragraph-tools-test.mjs && node tests/precision-test.mjs && node tests/translation-memory-test.mjs",
+    "test:extension": "node tests/extension-smoke-test.mjs && node tests/memory-extension-test.mjs && node tests/card-region-test.mjs",
+    "test:live": "node tests/live-pages-test.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/volcano822/chrome_plugins.git",
+    "directory": "plugins/byok-translator"
+  },
+  "bugs": {
+    "url": "https://github.com/volcano822/chrome_plugins/issues"
+  },
+  "homepage": "https://github.com/volcano822/chrome_plugins/tree/main/plugins/byok-translator#readme",
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "translation",
+    "byok",
+    "openai-compatible"
+  ]
+}

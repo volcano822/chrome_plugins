@@ -1,0 +1,257 @@
+/* 只调整译文，保留网页原有的配色和交互。 */
+
+.byok-tr-wrapper {
+  display: block;
+  box-sizing: border-box;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0.25em 0 0.7em;
+  padding: 0.15em 0;
+  padding-inline-start: 0.7em;
+  border-inline-start: 2px solid rgba(37, 99, 235, 0.45);
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.62;
+  text-align: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  opacity: 0.94;
+}
+
+.byok-tr-wrapper.byok-in-cell {
+  margin: 0.3em 0 0;
+  padding-inline-start: 0.55em;
+}
+
+/* 固定高度的叠层卡片使用紧凑译文。撤掉译文后自动恢复网站的裁切方式。 */
+:is(div,section):has(> div > :is(h1,h2,h3,p) > .byok-tr-overlay) {
+  overflow-y: auto !important;
+  justify-content: safe flex-end;
+}
+
+.byok-tr-wrapper.byok-tr-overlay {
+  max-width: 100%;
+  margin-block: 0.15em;
+  line-height: 1.35;
+  font-size: 1rem;
+}
+
+/* 首屏可能有固定高度。译文较长时让内容和外层横幅一起撑开，给下方按钮留出空间。 */
+:is(div,section)[role="banner"]:has(.byok-tr-intro),
+:is(div,section)[role="banner"] :is(div,section):has(.byok-tr-intro) {
+  min-height: max-content;
+}
+
+/* 译文放在原列表项内。 */
+.byok-tr-wrapper.byok-in-item {
+  margin: 0.15em 0 0.55em;
+}
+
+.byok-tr-wrapper.byok-in-link,
+summary > .byok-tr-wrapper {
+  display: inline;
+  margin: 0;
+  margin-inline-start: 0.45em;
+  padding-block: 0;
+  padding-inline-start: 0.4em;
+  line-height: inherit;
+}
+
+/* 仅隐藏纯文本原文，保留控件和嵌套结构。 */
+html[data-byok-mode="translation"] [data-byok-id] .byok-tr-source {
+  display: none !important;
+}
+
+html[data-byok-mode="translation"] .byok-tr-wrapper {
+  margin-block: 0;
+  padding: 0;
+  border: 0;
+  line-height: inherit;
+  opacity: 1;
+}
+
+summary > .byok-tr-source + .byok-tr-wrapper {
+  margin-inline-start: 0;
+}
+
+html[data-byok-scale="85"] .byok-tr-wrapper { font-size: 85%; }
+html[data-byok-scale="100"] .byok-tr-wrapper { font-size: 100%; }
+html[data-byok-scale="115"] .byok-tr-wrapper { font-size: 115%; }
+html[data-byok-scale="130"] .byok-tr-wrapper { font-size: 130%; }
+
+html[data-byok-scale="85"] .byok-tr-wrapper.byok-tr-overlay { font-size: 0.85rem; }
+html[data-byok-scale="100"] .byok-tr-wrapper.byok-tr-overlay { font-size: 1rem; }
+html[data-byok-scale="115"] .byok-tr-wrapper.byok-tr-overlay { font-size: 1.15rem; }
+html[data-byok-scale="130"] .byok-tr-wrapper.byok-tr-overlay { font-size: 1.3rem; }
+
+html:is([data-byok-style="plain"], [data-byok-style="underline"], [data-byok-style="highlight"]) .byok-tr-wrapper {
+  border-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+html[data-byok-style="underline"] .byok-tr-wrapper {
+  text-decoration: underline solid currentColor 1px;
+  text-underline-offset: 0.2em;
+}
+
+html[data-byok-style="highlight"] .byok-tr-wrapper {
+  padding-inline: 0.25em;
+  border-radius: 0.2em;
+  background-color: rgba(251, 191, 36, 0.2);
+}
+
+/* 展开时沿用原来的块级或行内布局。 */
+html[data-byok-mode="hover"] .byok-tr-wrapper:not(.byok-hover-open) {
+  display: none;
+}
+
+[data-byok-error="1"] {
+  outline: 1px dashed rgba(220, 38, 38, 0.55);
+  outline-offset: 2px;
+}
+
+/* 右下角进度提示 */
+.byok-chip {
+  position: fixed;
+  box-sizing: border-box;
+  max-width: calc(100vw - 32px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483646;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+  letter-spacing: 0.01em;
+}
+
+.byok-chip::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2dd4bf;
+}
+
+.byok-chip.busy::before {
+  background: #60a5fa;
+  animation: byok-pulse 1.1s ease-in-out infinite;
+}
+
+.byok-chip.fade {
+  opacity: 0;
+}
+
+/* 显示悬浮球时为它留出底部空间。 */
+html.byok-has-ball .byok-chip {
+  bottom: 64px;
+}
+
+@keyframes byok-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .byok-chip,
+  .byok-chip.busy::before {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* 操作与错误提示 */
+.byok-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 11px 12px 11px 14px;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  border-radius: 12px;
+  background: #fff;
+  color: #111827;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+}
+
+.byok-banner-text {
+  flex: 1;
+}
+
+.byok-banner-btn {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.byok-banner-btn:hover {
+  background: #1d4ed8;
+}
+
+.byok-banner-close {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #6b7280;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.byok-banner-close:hover {
+  background: #f3f4f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .byok-tr-wrapper {
+    border-inline-start-color: rgba(96, 165, 250, 0.6);
+  }
+
+  html[data-byok-style="highlight"] .byok-tr-wrapper {
+    background-color: rgba(251, 191, 36, 0.15);
+  }
+
+  .byok-banner {
+    background: #1f2937;
+    color: #f3f4f6;
+    border-color: rgba(248, 113, 113, 0.35);
+  }
+  .byok-banner-close {
+    color: #9ca3af;
+  }
+  .byok-banner-close:hover {
+    background: #374151;
+  }
+}

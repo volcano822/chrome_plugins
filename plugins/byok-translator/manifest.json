@@ -1,0 +1,78 @@
+{
+  "manifest_version": 3,
+  "name": "BYOK翻译",
+  "version": "1.0.0",
+  "description": "双语阅读网页，支持按段翻译、划词和本地术语库。预置 AI、软件开发和投资术语，可自定义译法。默认使用 Chrome 内置翻译。",
+  "author": "volcano822",
+  "homepage_url": "https://github.com/volcano822/chrome_plugins",
+  "minimum_chrome_version": "138",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://api.openai.com/*",
+    "https://api.deepseek.com/*",
+    "https://open.bigmodel.cn/*",
+    "https://api.siliconflow.cn/*",
+    "https://api.moonshot.cn/*",
+    "https://dashscope.aliyuncs.com/*",
+    "https://api.mistral.ai/*",
+    "https://api.groq.com/*",
+    "https://openrouter.ai/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://edge.microsoft.com/*",
+    "https://wxapp.translator.qq.com/*",
+    "https://translate.volcengine.com/*",
+    "https://api.dictionaryapi.dev/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "BYOK翻译",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "toggle-translate": {
+      "suggested_key": {
+        "default": "Alt+T"
+      },
+      "description": "翻译或还原当前页面"
+    },
+    "toggle-mode": {
+      "suggested_key": {
+        "default": "Alt+B"
+      },
+      "description": "翻译时切换当前页的对照和仅译文模式"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ]
+}
