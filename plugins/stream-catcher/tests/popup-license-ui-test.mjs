@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 弹窗授权交互的端到端测试。
+ * 弹窗授权、地址输入和任务交互的浏览器测试。
  *
  * 和 licensing-test.mjs 的分工：
  *   licensing-test  —— 验签与状态机的纯逻辑（vm 里跑 licensing.js）
@@ -17,6 +17,7 @@ import { generateKeyPairSync, createSign } from 'node:crypto';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const CANDIDATES = [
   process.env.CHROME_BIN,
@@ -34,7 +35,7 @@ if (!CHROME) {
   process.exit(0);
 }
 
-const PLUGIN_DIR = path.resolve(import.meta.dirname, '..');
+const PLUGIN_DIR = fileURLToPath(new URL('../', import.meta.url));
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
@@ -190,7 +191,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------------- 单个用例 ---------------- */
 
-function runCase(name, { key = '', agoDays = 0, clearAfter = false, savedKey = null, noClick = false }) {
+function runCase(name, { key = '', agoDays = 0, clearAfter = false, savedKey = null, noClick = false, scenario }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'sc-ui-'));
   const html = readFileSync(path.join(PLUGIN_DIR, 'popup.html'), 'utf8');
 
@@ -206,7 +207,11 @@ function runCase(name, { key = '', agoDays = 0, clearAfter = false, savedKey = n
   );
   writeFileSync(
     path.join(dir, 'harness.js'),
-    HARNESS.replace('__CASE__', JSON.stringify({ key, clearAfter, noClick }))
+    scenario
+      ? `(${scenario})().catch(e => ({ error: e.message })).then(out => {
+          document.title = 'R=' + encodeURIComponent(JSON.stringify(out));
+        });`
+      : HARNESS.replace('__CASE__', JSON.stringify({ key, clearAfter, noClick }))
   );
 
   const pageHtml = html
@@ -223,14 +228,15 @@ function runCase(name, { key = '', agoDays = 0, clearAfter = false, savedKey = n
       [
         '--headless=new',
         '--disable-gpu',
-        '--no-sandbox',
+        '--user-data-dir=' + path.join(dir, 'profile'),
+        '--disable-background-networking',
         '--disable-dev-shm-usage',
         '--hide-scrollbars',
         '--no-first-run',
         '--no-default-browser-check',
         '--allow-file-access-from-files',
         '--virtual-time-budget=9000',
-        '--window-size=420,900',
+        '--window-size=380,600',
         '--dump-dom',
         'file://' + path.join(dir, 'case.html')
       ],
@@ -263,6 +269,93 @@ function check(name, cond, detail) {
 function brief(r) {
   if (!r) return 'null';
   return JSON.stringify(r);
+}
+
+/* 浏览器会把 input[type=url] 里的换行去掉。真实 DOM 下验证多行粘贴和按键。 */
+{
+  const r = runCase('弹窗交互', { agoDays: 9, scenario: async () => {
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const el = (selector) => document.querySelector(selector);
+    const input = el('#urlInput');
+    const out = {};
+    const original = chrome.runtime.sendMessage;
+    const requests = [];
+    let result;
+    let failState = false;
+    let starts = 0;
+    chrome.runtime.sendMessage = async (m) => {
+      if (m.type === 'getState') {
+        if (failState) throw new Error('读取失败');
+        const state = await original(m);
+        state.saving = true;
+        state.tasks = [{ id: 'a', title: '正在合并', status: 'running' }];
+        return state;
+      }
+      if (m.type === 'start') starts++;
+      if (m.type === 'merge/cancel') return { ok: false, error: '取消失败' };
+      if (m.type === 'captureUrl' || m.type === 'mergeBatch') {
+        requests.push(m);
+        return result;
+      }
+      return original(m);
+    };
+    await wait();
+    const skip = el('#skipOtherResolutions');
+    out.defaultKeep = !skip.checked;
+    skip.click();
+    await wait();
+    out.savedSkip = window.__store.skipOtherResolutions === true;
+    result = { ok: true, kind: 'candidates', candidates: Array.from({ length: 15 }, (_, i) => ({
+      url: 'https://cdn.example/' + i + '.m3u8', type: 'm3u8'
+    })) };
+    input.value = 'https://example.org/watch';
+    el('#urlGo').click();
+    await wait();
+    out.candidates = el('#urlList').children.length;
+    out.saving = el('#status').textContent;
+    out.fits = document.body.scrollWidth <= 380;
+
+    const batch = 'https://cdn.example/1.m3u8?sig=a,b;c\nhttps://cdn.example/2.m3u8';
+    input.value = batch;
+    result = { ok: true, kind: 'batch', queued: 2, dup: 1, bad: 1 };
+    const enter = (options) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...options }));
+    enter({ shiftKey: true });
+    enter({ isComposing: true });
+    out.noSubmit = requests.length === 1;
+    enter();
+    enter();
+    input.value = 'https://example.org/next';
+    await wait();
+    out.batch = requests.length === 2 && requests[1].type === 'captureUrl' && requests[1].url === batch;
+    out.batchMsg = el('#urlMsg').textContent;
+    out.keptEdit = input.value.endsWith('/next');
+    out.cleared = !el('#urlList').children.length;
+
+    result = { ok: false, code: 'LICENSE_REQUIRED', error: '请激活' };
+    input.value = 'https://example.org/1.m3u8';
+    el('#urlGo').click();
+    await wait();
+    out.gated = document.activeElement === el('#licInput') && input.value.endsWith('.m3u8');
+    const cancel = el('.task-head button');
+    cancel.click();
+    await wait();
+    out.retry = !cancel.disabled && el('#urlMsg').textContent.includes('取消失败');
+    failState = true;
+    el('#toggle').click();
+    await wait();
+    out.starts = starts;
+    return out;
+  } });
+  if (r.error) throw new Error(r.error);
+  check('默认保留全部分片，勾选后保存筛选设置', r.defaultKeep && r.savedSkip);
+  check('全部候选可见且弹窗不超出 380px', r.candidates === 15 && r.fits, brief(r));
+  check('浏览器下载完成前显示保存中', /保存中/.test(r.saving));
+  check('Shift+Enter 和输入法确认不会触发提交', r.noSubmit);
+  check('完整多行地址只提交一次，显示批量反馈', r.batch && /2.*重复 1.*1/.test(r.batchMsg));
+  check('清掉旧候选，保留等待期间新输入的地址', r.cleared && r.keptEdit);
+  check('付费操作被拒后保留地址并聚焦授权输入', r.gated);
+  check('任务取消失败有反馈且可重试', r.retry);
+  check('读取录制状态失败不会误启动录制', r.starts === 0);
 }
 
 /* 1. 空输入 */

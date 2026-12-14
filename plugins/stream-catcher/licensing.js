@@ -49,7 +49,6 @@ async function getLicenseStatus(publicKeyB64 = LIC_PUBLIC_KEY_B64) {
     if (v.ok) {
       return {
         state: 'licensed',
-        key: store.licenseKey,
         orderId: v.payload.id || null
       };
     }

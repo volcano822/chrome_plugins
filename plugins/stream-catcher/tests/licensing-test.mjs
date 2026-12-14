@@ -163,6 +163,7 @@ check('超过 7 天后试用结束', st.state === 'expired', JSON.stringify(st))
 await licA.activateLicense(goodKey, PUB_B64);
 st = await licA.getLicenseStatus(PUB_B64);
 check('激活后变为已授权', st.state === 'licensed' && st.orderId === 'ORD-TEST-1', JSON.stringify(st));
+check('状态消息不携带原始授权码', !('key' in st) && !JSON.stringify(st).includes(goodKey));
 
 /* 11. 闸门：已授权放行 */
 let gate = 'blocked';

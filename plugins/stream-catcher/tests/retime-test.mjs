@@ -44,8 +44,8 @@ function pts5(v) {
   return b;
 }
 
-/** 造一个最小 TS 分片：frames 个视频包，PTS 从 start 起每帧 +3600（25fps） */
-function makeSegment({ spsHex, frames = 5, start = 0, pid = 0x100 }) {
+/** 造一个最小 TS 分片：frames 个视频包，PTS 从 start 起默认每帧 +3600（25fps） */
+function makeSegment({ spsHex = SPS_544, frames = 5, start = 0, step = 3600, pid = 0x100 } = {}) {
   const out = Buffer.alloc(TS * frames);
   for (let i = 0; i < frames; i++) {
     const o = i * TS;
@@ -58,8 +58,9 @@ function makeSegment({ spsHex, frames = 5, start = 0, pid = 0x100 }) {
       0x80, // '10' 标记位
       0x80, // 仅 PTS
       0x05, // 头部 5 字节
-      ...pts5(start + i * 3600),
-      0x00, 0x00, 0x01, 0x67, ...Buffer.from(spsHex, 'hex')
+      ...pts5(start + i * step),
+      0x00, 0x00, 0x01, 0x67, ...Buffer.from(spsHex, 'hex'),
+      0x00, 0x00, 0x01, 0x68
     ];
     Buffer.from(pes).copy(out, o + 4);
     // 剩余字节填非 0x47，避免被误当成包头
@@ -112,17 +113,18 @@ class FakeFH {
       const copy = new Uint8Array(u.length); copy.set(u); e.chunks.push(copy); e.size += copy.length;
     };
     const ws = new WritableStream({ write: append });
-    ws.write = async (c) => append(c);
+    ws.write = async (c) => append(c instanceof Blob ? new Uint8Array(await c.arrayBuffer()) : c);
     return ws;
   }
   async getFile() {
     const e = this.dir.files.get(this.name);
     if (!e) throw new Error('NotFoundError: ' + this.name);
+    if (this.name.startsWith('p')) this.dir.partReads++;
     return new Blob(e.chunks);
   }
 }
 class FakeDir {
-  constructor(name = '') { this.name = name; this.files = new Map(); this.dirs = new Map(); }
+  constructor(name = '') { this.name = name; this.files = new Map(); this.dirs = new Map(); this.partReads = 0; }
   async getDirectoryHandle(name, opts = {}) {
     if (!this.dirs.has(name)) {
       if (!opts.create) throw new Error('NotFoundError: ' + name);
@@ -177,11 +179,12 @@ async function makeEnv({ playlists = [], withOpfs = true } = {}) {
   return { ctx, root, messages };
 }
 
-function makePlaylist(name, segs) {
+function makePlaylist(name, segs, { duration = 0.2, discontinuity = -1 } = {}) {
   const routes = new Map();
   const media = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:6'];
   segs.forEach((bytes, i) => {
-    media.push('#EXTINF:0.2,', `${name}-${i}.ts`);
+    if (discontinuity === i) media.push('#EXT-X-DISCONTINUITY');
+    media.push(`#EXTINF:${duration},`, `${name}-${i}.ts`);
     routes.set(`https://cdn.test/${name}/${name}-${i}.ts`, bytes);
   });
   media.push('#EXT-X-ENDLIST');
@@ -191,7 +194,7 @@ function makePlaylist(name, segs) {
 
 async function run(playlist, id, opts = {}) {
   const env = await makeEnv({ playlists: [playlist], withOpfs: opts.withOpfs });
-  env.ctx.enqueueTasks([{ id, url: playlist.playlist, title: '测试片', concurrency: 2 }]);
+  env.ctx.enqueueTasks([{ id, url: playlist.playlist, title: '测试片', concurrency: 2, skipOtherResolutions: opts.skipOtherResolutions }]);
   const t0 = Date.now();
   while (Date.now() - t0 < 5000) {
     if (env.messages.some((m) => m.type === 'task' && ['saving', 'failed', 'canceled'].includes(m.task.status))) break;
@@ -213,6 +216,7 @@ async function run(playlist, id, opts = {}) {
   const dir = env.root.dirs.get('stream-catcher-merge').dirs.get('R1');
   const merged = dir.files.get('merged.ts') ? Buffer.concat([...dir.files.get('merged.ts').chunks].map((c) => Buffer.from(c))) : null;
   check('重写：产出 merged.ts', !!merged);
+  check('OPFS：每个分片仅读取一次', dir.partReads === 2, String(dir.partReads));
   const pts = merged ? readPtsList(merged) : [];
   check('重写：帧数未丢', pts.length === 10, String(pts.length));
   const mono = pts.every((v, i) => i === 0 || v > pts[i - 1]);
@@ -229,7 +233,9 @@ async function run(playlist, id, opts = {}) {
   const hero = () => makeSegment({ spsHex: SPS_544, frames: 5, start: 0 });
   const ad = makeSegment({ spsHex: SPS_1920, frames: 5, start: 0 });
   const p = makePlaylist('skip', [hero(), hero(), ad, hero(), hero(), hero()]);
-  const { env, fin, textMsg } = await run(p, 'S1');
+  const full = await run(p, 'S0');
+  check('默认保留所有分片，避免误删变更分辨率的正片', full.fin?.size === 6 * 5 * TS);
+  const { env, fin, textMsg } = await run(p, 'S1', { skipOtherResolutions: true });
   const dir = env.root.dirs.get('stream-catcher-merge').dirs.get('S1');
   const merged = dir.files.get('merged.ts') ? Buffer.concat([...dir.files.get('merged.ts').chunks].map((c) => Buffer.from(c))) : null;
   check('异源：5 片正片被保留、1 片广告被跳过', fin && fin.size === 5 * 5 * TS, fin && `${fin.size}`);
@@ -243,7 +249,7 @@ async function run(playlist, id, opts = {}) {
 {
   const mk = (sps) => makeSegment({ spsHex: sps, frames: 4, start: 0 });
   const p = makePlaylist('noskip', [mk(SPS_544), mk(SPS_1920), mk(SPS_544)]);
-  const { fin } = await run(p, 'N1');
+  const { fin } = await run(p, 'N1', { skipOtherResolutions: true });
   check('高占比异源：不跳过，全部保留', fin && fin.size === 3 * 4 * TS, fin && String(fin.size));
   lastBlob = null;
 }
@@ -257,6 +263,107 @@ async function run(playlist, id, opts = {}) {
   const bytes = lastBlob ? readPtsList(Buffer.from(await lastBlob.arrayBuffer())) : [];
   check('内存回落：时间戳同样被重写', bytes.length === 6 && bytes[3] > bytes[2], bytes.join(','));
   check('内存回落：大小正确', fin && fin.size === a.length + b.length, fin && String(fin.size));
+}
+
+/* 5. 同分辨率的编码级别变化和不完整的 SPS 均不能触发删除 */
+{
+  const levelChange = makeSegment({ spsHex: SPS_544.replace('64001f', '640020') });
+  const unknown = makeSegment({ spsHex: SPS_1920.slice(0, 8) });
+  const p = makePlaylist('keep', [...Array.from({ length: 6 }, () => makeSegment()), levelChange, unknown]);
+  const { env, fin } = await run(p, 'K1', { skipOtherResolutions: true });
+  check('分辨率不变或未知：全部保留', fin?.size === 8 * 5 * TS, String(fin?.size));
+  check('截断 SPS：不猜测宽高', !env.ctx.probeSegment(unknown).ok);
+  check('裁剪：正确识别 1920×1080', env.ctx.probeSegment(makeSegment({ spsHex: SPS_1920 })).key === '1920x1080');
+  // 首包只容纳 PES 头、NAL 起始码和 SPS 前四字节，其余 SPS 放在第二包。
+  const split = Buffer.alloc(2 * TS);
+  split.set([0x47, 0x41, 0, 0x30, 161]);
+  levelChange.copy(split, 166, 4, 26);
+  split.set([0x47, 1, 0, 0x11], TS);
+  levelChange.copy(split, TS + 4, 26, TS);
+  check('跨包 SPS：等下一包再判断', !env.ctx.probeSegment(split.subarray(0, TS)).ok &&
+    env.ctx.probeSegment(split).key === '1280x544');
+}
+
+/* 6. 连续时间轴应保留原帧间隔，即使在片内遇到 33 位回绕，EXTINF 也不能覆盖原间隔。 */
+for (const withOpfs of [true, false]) {
+  const start = MOD - 3000;
+  const a = makeSegment({ start, step: 1500 });
+  const b = makeSegment({ start: start + 7500, step: 1500 });
+  const p = makePlaylist('fps', [a, b]);
+  lastBlob = null;
+  await run(p, 'F1', { withOpfs });
+  const pts = lastBlob ? readPtsList(Buffer.from(await lastBlob.arrayBuffer())) : [];
+  check(`60fps 片内回绕、片间连续（${withOpfs ? 'OPFS' : '内存'}）`,
+    pts.length === 10 && pts.every((v, i) => i === 0 || v - pts[i - 1] === 1500), pts.join(','));
+}
+
+/* 7. 时间戳重置、显式断点按清单时长接续。 */
+{
+  const p = makePlaylist('clock', [makeSegment(), makeSegment(), makeSegment({ start: 18000 })],
+    { duration: 0.25, discontinuity: 2 });
+  lastBlob = null;
+  await run(p, 'D1');
+  const pts = lastBlob ? readPtsList(Buffer.from(await lastBlob.arrayBuffer())) : [];
+  check('EXTINF：重置和断点均按 0.25s 接续', pts.length === 15 &&
+    pts[5] - pts[0] === 22500 && pts[10] - pts[5] === 22500, pts.join(','));
+}
+
+/* 8. PES 的时间戳必须在同一 TS 包内，且标记位、头长和适配字段都要合法。 */
+{
+  const { ctx } = await makeEnv();
+  const split = Buffer.alloc(2 * TS);
+  split.set([0x47, 0x41, 0, 0x30, 168]);
+  const pts = pts5(0);
+  pts[0] |= 0x10;
+  split.set([0, 0, 1, 0xe0, 0, 0, 0x80, 0xc0, 10, ...pts, 0x11], 173);
+  split.set([0x47, 0x41, 0, 0x11], TS);
+  const saved = Buffer.from(split);
+  ctx.retimeSegment(split, 90000, new Map());
+  check('跨包 DTS：下一包包头未被改写', split.equals(saved));
+  const malformed = makeSegment({ frames: 1 });
+  malformed[15] &= 0xfe;
+  check('PTS 标记位缺失：跳过', !ctx.pesHead(malformed, 0));
+  malformed[15] |= 1;
+  malformed[12] = 4;
+  check('PES 头过短：跳过', !ctx.pesHead(malformed, 0));
+  const badPcr = Buffer.alloc(TS);
+  badPcr.set([0x47, 0x41, 0, 0x30, 1, 0x10]);
+  const expected = Buffer.from(badPcr);
+  ctx.retimeSegment(badPcr, 90000, new Map());
+  check('适配字段过短：不改写负载', badPcr.equals(expected));
+
+  // 含 B 帧时 PTS 可以晚于 DTS，间隔应原样保留。PCR 的扩展位也必须保留。
+  const av = Buffer.alloc(TS);
+  av.set([0x47, 0x41, 0, 0x30, 7, 0x10, 0, 0, 0, 0, 0x7e, 37]);
+  const display = pts5(10800);
+  display[0] |= 0x10;
+  const decode = pts5(3600);
+  decode[0] = 0x11;
+  av.set([0, 0, 1, 0xe0, 0, 0, 0x80, 0xc0, 10, ...display, ...decode], 12);
+  ctx.createTsRewriter()(av, 0);
+  check('解码时钟：PTS/DTS/PCR 等量平移', ctx.readTs33(av, 21) === 97200 &&
+    ctx.readTs33(av, 26) === 90000 && av.readUInt32BE(6) * 2 === 86400 && av[10] === 0x7e && av[11] === 37);
+}
+
+/* 9. OPFS 与内存合并均需处理拼接期间的取消。 */
+for (const withOpfs of [true, false]) {
+  const { ctx, root } = await makeEnv({ withOpfs });
+  const parts = [makeSegment(), makeSegment()];
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  let ticks = 0;
+  let error;
+  const stop = () => { ticks++; controller.abort(); };
+  try {
+    if (withOpfs) {
+      for (const [i, part] of parts.entries()) await ctx.writePart(root, i, part);
+      await ctx.mergeParts(root, parts.length, 'ts', stop, options);
+    } else {
+      await ctx.mergePartsMemory(parts, 'ts', stop, options);
+    }
+  } catch (e) { error = e; }
+  check(`拼接取消（${withOpfs ? 'OPFS' : '内存'}）：下一片不再处理`,
+    error?.name === 'AbortError' && ticks === 1, error?.name);
 }
 
 console.log(fail ? `\nFAILED ${fail}` : '\nALL PASS');

@@ -13,7 +13,8 @@ const state = {
   bytes: 0,
   error: '',
   lastSaved: '',
-  tasks: []
+  tasks: [],
+  downloads: {}
 };
 
 /** tabId -> Map<url, {url, type, ts}> */
@@ -22,7 +23,12 @@ const sniffed = new Map();
 const hydrated = (async () => {
   try {
     const { appState } = await chrome.storage.session.get('appState');
-    if (appState) Object.assign(state, appState, { recording: false });
+    if (!appState) return;
+    Object.assign(state, appState);
+    for (const id of Object.keys(state.downloads)) checkDownload(Number(id), true);
+    if (!state.recording && !state.tasks.some(isActive)) return;
+    const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+    if (!contexts.length) handleOffscreenLoss();
   } catch (_) {}
 })();
 
@@ -42,16 +48,30 @@ function persistSoft() {
 
 /* ---------------- 媒体地址嗅探 ---------------- */
 
-const MEDIA_RE = /\.(m3u8|mpd|ts|m4s|mp4|m4v|webm|flv|aac|m4a|mp3)(\?.*|#.*)?$/i;
+/* 可识别并保存的媒体格式：音视频直链一律交给浏览器下载器原样保存，
+   m3u8 走合流，mpd 只识别不合并。 */
+const VIDEO_EXTS = ['m3u8', 'mpd', 'ts', 'm2ts', 'mts', 'm4s', 'mp4', 'm4v', 'mov', 'mkv', 'webm', 'flv', 'f4v', 'avi', '3gp', 'ogv', 'mpg', 'mpeg', 'wmv'];
+const AUDIO_EXTS = ['aac', 'm4a', 'mp3', 'flac', 'ogg', 'wav'];
+const MEDIA_EXTS = [...VIDEO_EXTS, ...AUDIO_EXTS];
+const MEDIA_RE = new RegExp('\\.(' + MEDIA_EXTS.join('|') + ')$', 'i');
 
 function sniff(tabId, url) {
-  const m = MEDIA_RE.exec(url);
+  const m = MEDIA_RE.exec(url.split(/[?#]/, 1)[0]);
   if (!m) return;
   let bucket = sniffed.get(tabId);
   if (!bucket) sniffed.set(tabId, (bucket = new Map()));
   if (bucket.has(url)) return;
   bucket.set(url, { url, type: m[1].toLowerCase(), ts: Date.now() });
-  while (bucket.size > 200) bucket.delete(bucket.keys().next().value);
+  if (bucket.size > 200) {
+    // 先淘汰分片，避免长视频的入口地址被后续分片挤掉。
+    for (const item of bucket.values()) {
+      if (/^(ts|m4s|aac)$/.test(item.type)) {
+        bucket.delete(item.url);
+        return;
+      }
+    }
+    bucket.delete(bucket.keys().next().value);
+  }
 }
 
 chrome.webRequest.onBeforeRequest.addListener(
@@ -87,14 +107,13 @@ async function sniffPageStream(url, timeoutMs = SNIFF_TIMEOUT_MS) {
     const tab = await chrome.tabs.create({ url, active: false });
     tabId = tab && tab.id;
     if (tabId != null) {
+      sniffed.delete(tabId);
       try { await chrome.tabs.update(tabId, { muted: true }); } catch (_) {}
     }
   } catch (_) {
     return null;
   }
   if (tabId == null) return null;
-  // 标签页 id 会被复用，先清掉旧记录，免得把上一次的结果当成本次命中
-  sniffed.delete(tabId);
   const started = Date.now();
   try {
     while (Date.now() - started < timeoutMs) {
@@ -108,18 +127,47 @@ async function sniffPageStream(url, timeoutMs = SNIFF_TIMEOUT_MS) {
     }
     return null;
   } finally {
+    sniffed.delete(tabId);
     try { await chrome.tabs.remove(tabId); } catch (_) {}
   }
 }
 
 /* ---------------- offscreen 文档 ---------------- */
 
-async function ensureOffscreen() {
+// SW 休眠时离屏文档仍可继续工作。仅在文档丢失时终止失去执行者的任务。
+function handleOffscreenLoss() {
+  const lost = '离屏文档已关闭，请重新尝试';
+  let changed = false;
+  if (state.recording) {
+    state.recording = false;
+    state.error = lost;
+    changed = true;
+  }
+  const saving = new Set(Object.values(state.downloads).map((d) => d.taskId));
+  for (const t of state.tasks) {
+    if (isActive(t) && !saving.has(t.id)) {
+      markFailed(t, lost);
+      changed = true;
+    }
+  }
+  if (changed) persist();
+}
+
+let creatingOffscreen;
+function ensureOffscreen() {
+  if (!creatingOffscreen) {
+    creatingOffscreen = openOffscreen().finally(() => { creatingOffscreen = null; });
+  }
+  return creatingOffscreen;
+}
+
+async function openOffscreen() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   if (contexts && contexts.length) return;
+  handleOffscreenLoss();
   await chrome.offscreen.createDocument({
     url: OFFSCREEN_URL,
-    reasons: ['USER_MEDIA', 'AUDIO_PLAYBACK', 'BLOBS'],
+    reasons: ['USER_MEDIA', 'BLOBS'],
     justification: '在离屏文档中录制标签页视频流，并把多分片流合并成可下载文件'
   });
 }
@@ -158,25 +206,29 @@ async function stopRecording() {
   await hydrated;
   if (!state.recording) return;
   try {
-    await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' });
+    const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' });
+    if (!res?.ok) throw new Error(res?.error || '未收到录制响应');
   } catch (e) {
     state.recording = false;
     state.error = '停止失败：' + String((e && e.message) || e);
     persist();
+    throw e;
   }
 }
 
 /* 合并并发（1–8），存在 storage.local，默认 4 */
 const CONC_DEFAULT = 4;
 
-async function readConcurrency() {
+async function readMergeSettings() {
   try {
-    const { concurrency } = await chrome.storage.local.get('concurrency');
+    const { concurrency, skipOtherResolutions } = await chrome.storage.local.get(['concurrency', 'skipOtherResolutions']);
     const v = Math.floor(Number(concurrency));
-    if (!Number.isFinite(v) || v < 1 || v > 8) return CONC_DEFAULT;
-    return v;
+    return {
+      concurrency: v >= 1 && v <= 8 ? v : CONC_DEFAULT,
+      skipOtherResolutions: skipOtherResolutions === true
+    };
   } catch (_) {
-    return CONC_DEFAULT;
+    return { concurrency: CONC_DEFAULT, skipOtherResolutions: false };
   }
 }
 
@@ -191,17 +243,23 @@ function canonicalUrl(u) {
   }
 }
 
+// 保留地址内的空格、逗号和分号，只有后面跟着新地址时才当成分隔符。
+function splitInput(raw) {
+  return String(raw || '').trim().split(/(?:[\r\n]+|[ \t,，、;；]+(?=(?:[a-z][\w+.-]*:|\/\/|(?:[\w-]+\.)+[\w-]+\/)))/i).filter(Boolean);
+}
+
 function parseBatch(raw, existing = []) {
   const seen = new Set(existing);
   const urls = [];
   const dup = [];
   const bad = [];
-  for (const piece of String(raw || '').split(/[\s,，、;；]+/)) {
+  for (const piece of Array.isArray(raw) ? raw : splitInput(raw)) {
     const s = piece.trim();
     if (!s) continue;
     let u;
     try {
       u = normalizeUrl(s);
+      if (!/\.m3u8$/i.test(new URL(u).pathname)) throw new Error('批量仅支持 m3u8');
     } catch (_) {
       bad.push(s);
       continue;
@@ -217,25 +275,26 @@ function parseBatch(raw, existing = []) {
   return { urls, dup, bad };
 }
 
-function activeUrls() {
-  return (state.tasks || [])
-    .filter((t) => t.status === 'pending' || t.status === 'running' || t.status === 'saving')
-    .map((t) => canonicalUrl(t.url));
+function isActive(t) {
+  return t.status === 'pending' || t.status === 'running' || t.status === 'saving';
+}
+
+function trimHistory() {
+  let excess = state.tasks.length - 30;
+  if (excess <= 0) return;
+  state.tasks = state.tasks.filter((t) => isActive(t) || excess-- <= 0);
+}
+
+function markFailed(task, error) {
+  Object.assign(task, { status: 'failed', text: '失败', error, finishedAt: Date.now() });
 }
 
 let taskSeq = 0;
 
 async function startBatch(raw, pageTitle) {
   await hydrated;
-  const { urls, dup, bad } = parseBatch(raw, activeUrls());
-  if (!urls.length) {
-    if (dup.length) throw new Error(`这 ${dup.length} 个地址已经在队列里了`);
-    if (bad.length) throw new Error('地址不认识：' + bad.slice(0, 3).join(' '));
-    throw new Error('请输入地址');
-  }
-
-  await ensureOffscreen();
-  const conc = await readConcurrency();
+  await requireLicense();
+  const settings = await readMergeSettings();
 
   // 标题优先级：调用方给的（页面标题）> 从地址推断
   let fallback = cleanTitle(pageTitle);
@@ -246,6 +305,15 @@ async function startBatch(raw, pageTitle) {
     } catch (_) {}
   }
 
+  await ensureOffscreen();
+  // 从去重到登记之间不 await，避免两次并发提交读到同一份旧队列。
+  const active = state.tasks.filter(isActive).map((t) => canonicalUrl(t.url));
+  const { urls, dup, bad } = parseBatch(raw, active);
+  if (!urls.length) {
+    if (dup.length) throw new Error(`这 ${dup.length} 个地址已经在队列里了`);
+    if (bad.length) throw new Error('批量仅支持 m3u8，播放页或直链请单独输入');
+    throw new Error('请输入地址');
+  }
   // 同一毫秒内连着入队两次会撞 id，计数器保证唯一（取消是按 id 找任务的）
   const base = Date.now();
   const tasks = urls.map((url, i) => {
@@ -254,27 +322,30 @@ async function startBatch(raw, pageTitle) {
     return { id, url, title, status: 'pending', pct: 0, text: '排队中', filename: '', error: '', hint: '', startedAt: 0, finishedAt: 0 };
   });
 
-  state.tasks = [...(state.tasks || []), ...tasks].slice(-30);
+  state.tasks.push(...tasks);
+  trimHistory();
   persist();
 
-  const res = await chrome.runtime.sendMessage({
-    target: 'offscreen',
-    type: 'mergeBatch',
-    title: tasks[0].title,
-    tasks: tasks.map((t) => ({ id: t.id, url: t.url, title: t.title, concurrency: conc }))
-  });
-  if (!res || !res.ok) {
-    state.error = (res && res.error) || '合并启动失败';
-    state.tasks = state.tasks.map((t) => (tasks.some((x) => x.id === t.id) ? { ...t, status: 'failed', text: '失败', error: state.error } : t));
+  try {
+    const res = await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      type: 'mergeBatch',
+      title: tasks[0].title,
+      tasks: tasks.map((t) => ({ id: t.id, url: t.url, title: t.title, ...settings }))
+    });
+    if (!res?.ok) throw new Error(res?.error || '合并启动失败');
+  } catch (e) {
+    for (const t of tasks) if (t.status === 'pending') markFailed(t, e.message);
+    trimHistory();
     persist();
-    throw new Error(state.error);
+    throw e;
   }
 
   return { queued: tasks.length, dup: dup.length, bad: bad.length, ids: tasks.map((t) => t.id) };
 }
 
 async function startMerge(url, pageTitle) {
-  return startBatch(url, pageTitle);
+  return startBatch([url], pageTitle);
 }
 
 // 从列表里删掉一个任务（连带取消它、清掉它的临时目录）
@@ -282,77 +353,77 @@ async function removeTask(id) {
   const list = state.tasks || [];
   const t = list.find((x) => x.id === id);
   if (!t) return { ok: true, removed: 0 };
-  if (t.status === 'pending' || t.status === 'running' || t.status === 'saving') {
-    await cancelTask(id).catch(() => {});
+  if (t.status === 'saving') return { ok: false, error: '保存中，请等待下载结束' };
+  if (isActive(t)) {
+    const res = await cancelTask(id);
+    if (!res.ok || t.status === 'saving') return { ok: false, error: res.error || '已开始保存' };
   }
   state.tasks = (state.tasks || []).filter((x) => x.id !== id);
   persist();
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id }).catch(() => {});
   return { ok: true, removed: 1 };
 }
 
 // 只清已经结束的（完成 / 失败 / 已取消），排队中和正在跑的不动
 async function clearFinishedTasks() {
-  const list = state.tasks || [];
-  const keep = [];
-  const dropped = [];
-  for (const t of list) {
-    if (t.status === 'done' || t.status === 'failed' || t.status === 'canceled') dropped.push(t.id);
-    else keep.push(t);
-  }
-  state.tasks = keep;
+  const count = state.tasks.length;
+  state.tasks = state.tasks.filter(isActive);
   persist();
-  for (const id of dropped) {
-    chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id }).catch(() => {});
-  }
-  return { ok: true, removed: dropped.length };
+  return { ok: true, removed: count - state.tasks.length };
 }
 
 async function cancelTask(id) {
   const t = (state.tasks || []).find((x) => x.id === id);
-  if (!t) return { ok: true };
-  if (t.status === 'pending') {
-    t.status = 'canceled';
-    t.text = '已取消';
-    t.finishedAt = Date.now();
-  } else if (t.status === 'running' || t.status === 'saving') {
-    t.text = '正在取消…';
-  }
-  persist();
+  if (!t || !isActive(t)) return { ok: true };
+  if (t.status === 'saving') return { ok: false, error: '已交给浏览器保存' };
   try {
-    await chrome.runtime.sendMessage({ target: 'offscreen', type: 'mergeCancel', id });
-  } catch (_) {}
+    const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'mergeCancel', id });
+    if (!res?.ok) return { ok: false, error: res?.error || '无法取消，请刷新任务状态' };
+  } catch (e) {
+    markFailed(t, '取消失败：' + e.message);
+    persist();
+    throw e;
+  }
   return { ok: true, status: t.status };
 }
 
 /* ---------------- 手动地址 ---------------- */
 
-const CANDIDATE_RE = /(?:https?:)?\/\/[^\s"'\\<>()\[\]]+?\.(m3u8|mpd|mp4|webm|flv)(\?[^\s"'\\<>()\[\]]*)?/gi;
-const DIRECT_EXT = ['.mp4', '.webm', '.flv', '.ts', '.m4s', '.m4v'];
+const CANDIDATE_RE = /(?:https?:)?\/\/[^\s"'\\<>()\[\]]+/gi;
+const CANDIDATE_EXT = MEDIA_RE;
+/* 可直接原样保存的后缀（m3u8 要合流、mpd 不合并，两者除外） */
+const DIRECT_EXT = MEDIA_EXTS.filter((e) => e !== 'm3u8' && e !== 'mpd').map((e) => '.' + e);
 
 function normalizeUrl(raw) {
   const s = String(raw || '').trim();
   if (!s) throw new Error('请输入地址');
-  if (/^(blob|javascript|data|file):/i.test(s)) throw new Error('不支持这种协议：' + s.split(':')[0]);
-  return /^https?:\/\//i.test(s) ? s : 'https://' + s.replace(/^\/+/, '');
+  const scheme = /^([a-z][\w+.-]*):/i.exec(s);
+  if (scheme && !/^https?:\/\//i.test(s) && !/^(?:localhost|[\w.-]+\.[\w-]+):\d+(?:\/|$)/i.test(s)) {
+    throw new Error('不支持这种协议：' + scheme[1]);
+  }
+  const url = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s.replace(/^\/+/, ''));
+  if (url.username || url.password) throw new Error('请使用不含用户名和密码的地址');
+  return url.href;
 }
 
 function extractCandidates(pageUrl, html) {
   // 页面里常见 JSON 转义：\/ 与 \u002F
-  const text = html.replace(/\\\//g, '/').replace(/\\u002[fF]/g, '/');
+  const text = html.replace(/\\\//g, '/').replace(/\\u002[fF]/g, '/').replace(/\\u0026|&amp;/gi, '&');
   const seen = new Map();
   let m;
   CANDIDATE_RE.lastIndex = 0;
   while ((m = CANDIDATE_RE.exec(text)) !== null) {
-    let raw = m[0];
-    if (raw.startsWith('//')) raw = 'https:' + raw;
-    let abs;
+    const raw = m[0];
+    if (!CANDIDATE_EXT.test(raw.split(/[?#]/, 1)[0])) continue;
+    let parsed;
     try {
-      abs = new URL(raw, pageUrl).href;
+      parsed = new URL(raw, pageUrl);
     } catch (_) {
       continue;
     }
-    const type = m[1].toLowerCase();
+    const match = CANDIDATE_EXT.exec(parsed.pathname);
+    if (!match || parsed.username || parsed.password) continue;
+    const type = match[1].toLowerCase();
+    const abs = parsed.href;
     if (!seen.has(abs)) seen.set(abs, { url: abs, type });
     if (seen.size >= 20) break;
   }
@@ -361,45 +432,98 @@ function extractCandidates(pageUrl, html) {
   return list.sort((a, b) => rank(a) - rank(b));
 }
 
+async function autoMerge(url, title, candidates, via) {
+  try {
+    await startMerge(url, title);
+    return { kind: 'merge', target: url, candidates, via };
+  } catch (e) {
+    if (e.code !== 'LICENSE_REQUIRED') throw e;
+    // 解析与复制始终免费。试用结束只展示候选，点击合并时再提示授权。
+    return { kind: 'candidates', candidates: [{ url, title, type: 'm3u8' }] };
+  }
+}
+
+// 没有媒体扩展名的 URL 也可能返回整个视频。解析页面时限制读取量，
+// 避免把几百 MB 的响应当作 HTML 转成字符串。
+async function readPage(url) {
+  const signal = AbortSignal.timeout(20000);
+  try {
+    const res = await fetch(url, { credentials: 'include', signal });
+    if (!res.ok) throw new Error('页面打开失败：HTTP ' + res.status);
+    if (/^(video|audio)\//i.test(res.headers.get('content-type') || '')) {
+      await res.body?.cancel();
+      throw new Error('该地址返回媒体数据，请使用带文件扩展名的直链');
+    }
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error('页面内容为空');
+    let size = 0;
+    let html = '';
+    const decoder = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 8 * 1024 * 1024) {
+        await reader.cancel();
+        throw new Error('播放页超过 8 MB，请在页面播放后从检测列表选择媒体');
+      }
+      html += decoder.decode(value, { stream: true });
+    }
+    return { html: html + decoder.decode(), pageUrl: res.url || url };
+  } catch (e) {
+    if (signal.aborted) throw new Error('页面加载超时，请稍后重试');
+    throw e;
+  }
+}
+
+/* 直链后缀判定与落地：音频/视频格式都按原样交给浏览器下载器，
+   扩展名沿用远端文件名，取不到就按域名兜底 */
+function isDirectPath(pathname) {
+  const p = String(pathname || '').toLowerCase();
+  return DIRECT_EXT.some((e) => p.endsWith(e));
+}
+
+async function directDownload(url, pathname) {
+  const remoteName = safeDecode(String(pathname || '').split('/').pop() || '');
+  const filename = buildDownloadName({ url, remoteName });
+  const id = await chrome.downloads.download({ url, filename, saveAs: true });
+  trackDownload(id, { filename });
+  return { kind: 'download', filename };
+}
+
 async function captureFromUrl(rawUrl) {
   await hydrated;
+  const parts = splitInput(rawUrl);
+  if (parts.length > 1) return { kind: 'batch', ...(await startBatch(parts)) };
   const url = normalizeUrl(rawUrl);
-  const path = new URL(url).pathname.toLowerCase();
+  const pathname = new URL(url).pathname;
+  const path = pathname.toLowerCase();
 
   // 1) 播放列表：直接合流
   if (path.endsWith('.m3u8')) {
-    await startMerge(url, titleFromUrl(url));
-    return { kind: 'merge', target: url };
+    return autoMerge(url);
   }
 
-  // 2) 单文件直链：交给浏览器下载器，不经过内存
-  if (DIRECT_EXT.some((e) => path.endsWith(e))) {
-    const remoteName = decodeURIComponent(path.split('/').pop() || '');
-    const filename = buildDownloadName({ url, remoteName });
-    await chrome.downloads.download({ url, filename, saveAs: true });
-    state.lastSaved = filename;
-    persist();
-    return { kind: 'download', filename };
-  }
+  // 2) 单文件直链：交给浏览器下载器原样保存，不经过内存
+  if (isDirectPath(path)) return directDownload(url, pathname);
 
   // 3) 当成播放页：抓 HTML 里出现的流地址
-  const res = await fetch(url, { credentials: 'include' });
-  if (!res.ok) throw new Error('页面打开失败：HTTP ' + res.status);
-  const html = await res.text();
+  const { html, pageUrl } = await readPage(url);
   const pageTitle = titleFromHtml(html) || titleFromUrl(url);
-  const candidates = extractCandidates(url, html).map((c) => ({ ...c, title: pageTitle }));
+  const candidates = extractCandidates(pageUrl, html).map((c) => ({ ...c, title: pageTitle }));
   if (!candidates.length) {
     // HTML 里没有：后台打开页面，等播放器自己去请求流地址
     const sniffedUrl = await sniffPageStream(url);
     if (sniffedUrl) {
-      await startMerge(sniffedUrl, pageTitle);
-      return { kind: 'merge', target: sniffedUrl, via: 'sniff', candidates };
+      return autoMerge(sniffedUrl, pageTitle, candidates, 'sniff');
     }
-    throw new Error(`页面里没找到 m3u8 地址（已在后台打开该页嗅探 ${Math.max(1, Math.round(SNIFF_TIMEOUT_MS / 1000))} 秒）：若流要点击播放才加载，请在该页播放后再从上面的嗅探列表里合并`);
+    throw new Error('页面里没找到 m3u8 地址，请在播放页点击播放，再从下方的检测列表里合并');
   }
-  if (candidates.length === 1 && candidates[0].type === 'm3u8') {
-    await startMerge(candidates[0].url, pageTitle);
-    return { kind: 'merge', target: candidates[0].url, candidates };
+  if (candidates.length === 1) {
+    const only = candidates[0];
+    if (only.type === 'm3u8') return autoMerge(only.url, pageTitle, candidates);
+    const onlyPath = new URL(only.url).pathname;
+    if (isDirectPath(onlyPath)) return directDownload(only.url, onlyPath);
   }
   return { kind: 'candidates', candidates, pageUrl: url, pageTitle };
 }
@@ -434,18 +558,85 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   return false;
 });
 
-/* 合并产物是从 OPFS 临时文件派生出来的 blob URL：下载真正结束（完成或中断）后
-   再让 offscreen 删掉临时文件，中途不删，否则下载器读不到数据。 */
-const mergeCleanup = new Map(); // downloadId -> blobUrl
+/* download() 只返回下载 ID。完成或中断前，下载器仍可能读取离屏文档里的文件。
+   在 session 里保留关联，SW 被唤醒后仍能处理 onChanged。 */
+function trackDownload(id, meta) {
+  if (!Number.isInteger(id)) throw new Error('未能启动下载');
+  state.downloads[id] = meta;
+  if (!meta.taskId) state.error = '';
+  persist();
+  checkDownload(id);
+}
 
-chrome.downloads.onChanged.addListener((d) => {
-  if (!mergeCleanup.has(d.id)) return;
-  const state = d.state && d.state.current;
-  if (state !== 'complete' && state !== 'interrupted') return;
-  const meta = mergeCleanup.get(d.id);
-  mergeCleanup.delete(d.id);
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id: meta && meta.id }).catch(() => {});
+async function checkDownload(id, restoring = false) {
+  // 小文件可能在登记前已经结束，重启时也可能错过 onChanged。
+  try {
+    const [item] = await chrome.downloads.search({ id });
+    if (item) settleDownload(id, item.state, item.error, item.filename);
+    else if (restoring) settleDownload(id, 'interrupted', '找不到下载记录');
+  } catch (_) {} // 回查失败仍保留关联，等待 onChanged。
+}
+
+function releaseOutput({ taskId, recordingUrl }) {
+  if (!taskId && !recordingUrl) return;
+  const cleanup = taskId ? { type: 'cleanupMerge', id: taskId }
+    : { type: 'cleanupRecording', url: recordingUrl };
+  chrome.runtime.sendMessage({ target: 'offscreen', ...cleanup }).catch(() => {});
+}
+
+function settleDownload(id, status, error, filename) {
+  const meta = state.downloads[id];
+  if (!meta) return;
+  // 用户可在保存对话框改名。仅保留文件名，不记录本机目录。
+  if (filename) meta.filename = filename.split(/[\\/]/).pop() || meta.filename;
+  if (status !== 'complete' && status !== 'interrupted') {
+    if (filename) persist();
+    return;
+  }
+  delete state.downloads[id];
+  const task = state.tasks.find((t) => t.id === meta.taskId);
+  if (status === 'complete') {
+    state.lastSaved = meta.filename;
+    if (task) Object.assign(task, {
+      status: 'done', filename: meta.filename, text: '已保存：' + meta.filename + (meta.note || ''), finishedAt: Date.now()
+    });
+  } else if (error === 'USER_CANCELED') {
+    if (task) Object.assign(task, { status: 'canceled', text: '已取消保存', finishedAt: Date.now() });
+  } else {
+    const reason = '下载中断，请重试' + (error ? '（' + error + '）' : '');
+    if (task) markFailed(task, reason);
+    else state.error = reason;
+  }
+  trimHistory();
+  persist();
+  releaseOutput(meta);
+}
+
+chrome.downloads.onChanged.addListener(async (d) => {
+  if (!d.state && !d.filename) return;
+  await hydrated;
+  settleDownload(d.id, d.state?.current, d.error?.current, d.filename?.current);
 });
+
+async function saveOutput(msg, task) {
+  const meta = task ? { taskId: task.id, filename: msg.filename, note: msg.note }
+    : { recordingUrl: msg.url, filename: msg.filename };
+  if (task) Object.assign(task, { status: 'saving', filename: msg.filename, text: '正在保存…' + (msg.note || '') });
+  persist();
+  try {
+    const r = await saveBlobUrl(msg.url, msg.filename);
+    if (r.ok) {
+      trackDownload(r.id, meta);
+      return;
+    }
+    if (task) Object.assign(task, { status: 'canceled', text: '已取消保存', finishedAt: Date.now() });
+  } catch (e) {
+    if (task) markFailed(task, '保存失败：' + e.message);
+    else state.error = '保存失败：' + e.message;
+  }
+  persist();
+  releaseOutput(meta);
+}
 
 /* ---------------- 状态汇总 ---------------- */
 
@@ -463,6 +654,7 @@ async function buildState(tabId) {
   });
   return {
     recording: state.recording,
+    saving: Object.values(state.downloads).some((d) => !d.taskId),
     startedAt: state.startedAt,
     bytes: state.bytes,
     error: state.error,
@@ -480,73 +672,52 @@ function fromOffscreen(msg) {
   switch (msg.type) {
     case 'progress':
       state.bytes = msg.bytes || 0;
-      break;
-    case 'mime':
-      break;
+      persistSoft();
+      return;
     case 'finished':
       state.recording = false;
       state.bytes = msg.size || state.bytes;
-      saveBlobUrl(msg.url, msg.filename)
-        .then((r) => { if (r.ok) state.lastSaved = msg.filename; })
-        .catch((e) => { state.error = '保存失败：' + String((e && e.message) || e); })
-        .finally(() => { persist(); });
-      break;
+      return saveOutput(msg);
     case 'error':
       state.error = msg.error || '录制出错';
       state.recording = false;
-      break;
+      persist();
+      return;
     case 'task': {
-      const t = msg.task || {};
-      const list = state.tasks || (state.tasks = []);
-      const i = list.findIndex((x) => x.id === t.id);
-      if (i >= 0) list[i] = { ...list[i], ...t, url: list[i].url || t.url };
-      else list.push({ ...t });
-      if (list.length > 30) state.tasks = list.slice(-30);
-      persistSoft();
-      break;
+      // 入队时已经登记，删除后或下载结束后不再接收旧进度。
+      const t = state.tasks.find((x) => x.id === msg.task?.id);
+      if (!t || !isActive(t) || t.status === 'saving') return;
+      const changed = t.status !== msg.task.status;
+      Object.assign(t, msg.task, { url: t.url });
+      if (changed) {
+        trimHistory();
+        persist();
+      } else {
+        persistSoft();
+      }
+      return;
     }
     case 'mergeFinished': {
-      const t = (state.tasks || []).find((x) => x.id === msg.id);
-      if (t) t.text = '正在保存…';
-      saveBlobUrl(msg.url, msg.filename)
-        .then((r) => {
-          if (t) {
-            t.filename = msg.filename;
-            t.status = r.ok ? 'done' : 'canceled';
-            t.text = r.ok ? '已保存：' + msg.filename : '已取消保存';
-          }
-          if (r.ok && r.id != null) {
-            mergeCleanup.set(r.id, { id: msg.id, url: msg.url });
-            state.lastSaved = msg.filename;
-          } else {
-            chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id: msg.id }).catch(() => {});
-          }
-        })
-        .catch((e) => {
-          if (t) { t.status = 'failed'; t.text = '保存失败'; t.error = String((e && e.message) || e); }
-          chrome.runtime.sendMessage({ target: 'offscreen', type: 'cleanupMerge', id: msg.id }).catch(() => {});
-        })
-        .finally(() => { persist(); });
-      break;
+      const t = state.tasks.find((x) => x.id === msg.id);
+      if (!t) return releaseOutput({ taskId: msg.id });
+      if (isActive(t)) return saveOutput(msg, t);
     }
-    default:
-      break;
   }
-  persist();
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
 
-  const isOffscreen = sender && sender.url && sender.url.endsWith(OFFSCREEN_URL);
+  const isOffscreen = sender?.url === chrome.runtime.getURL(OFFSCREEN_URL);
   if (isOffscreen) {
-    fromOffscreen(msg);
+    hydrated.then(() => fromOffscreen(msg));
     return false;
   }
   if (msg.target === 'offscreen') return false;
 
   (async () => {
     try {
+      await hydrated;
       switch (msg.type) {
         case 'getState':
           sendResponse(await buildState(msg.tabId));
@@ -561,11 +732,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         case 'merge':
-          await requireLicense();
           sendResponse({ ok: true, ...(await startMerge(msg.url, msg.title)) });
           break;
         case 'mergeBatch':
-          await requireLicense();
           sendResponse({ ok: true, ...(await startBatch(msg.text, msg.title)) });
           break;
         case 'merge/cancel':

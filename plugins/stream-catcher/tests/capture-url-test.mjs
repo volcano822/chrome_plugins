@@ -20,15 +20,10 @@ const pages = new Map([
 
 const fetchStub = async (url) => {
   const body = pages.get(String(url));
-  return {
-    ok: Boolean(body),
-    status: body ? 200 : 404,
-    text: async () => body || ''
-  };
+  return new Response(body || '', { status: body ? 200 : 404 });
 };
 
 const chrome = {
-  storage: { session: { get: async () => ({}), set: async () => {} } },
   webRequest: { onBeforeRequest: { addListener(fn) { log.sniffListener = fn; } } },
   tabs: {
     onRemoved: { addListener() {} },
@@ -43,6 +38,7 @@ const chrome = {
     remove: async (id) => { log.removed.push(id); }
   },
   runtime: {
+    getURL: (file) => 'chrome-extension://test/' + file,
     onMessage: { addListener(fn) { log.msgListeners.push(fn); } },
     getContexts: async () => [{}],
     sendMessage: async (message) => {
@@ -60,6 +56,7 @@ const chrome = {
     onDeterminingFilename: { addListener(fn) { log.nameListener = fn; } }
   },
   storage: {
+    session: { get: async () => ({}), set: async () => {} },
     local: {
       get: async () => ({}),
       set: async () => {}
@@ -76,6 +73,7 @@ const ctx = {
   Blob,
   TextDecoder,
   TextEncoder,
+  AbortSignal,
   setTimeout,
   clearTimeout,
   crypto: globalThis.crypto,
@@ -85,6 +83,7 @@ const ctx = {
 vm.createContext(ctx);
 // buildState 会读授权状态；这个文件不加载 licensing.js，给个桩
 ctx.getLicenseStatus = async () => ({ state: 'trial', remaining: 7 });
+ctx.requireLicense = ctx.getLicenseStatus;
 vm.runInContext(namingSrc + '\n' + src, ctx);
 
 const results = [];
@@ -100,14 +99,6 @@ check(
   r1.kind === 'merge' && log.merge.length === 1 && log.merge[0] === STREAM,
   JSON.stringify({ kind: r1.kind, merged: log.merge[0] })
 );
-
-/* 模拟 offscreen 汇报合并结束，释放任务锁 */
-log.msgListeners[0](
-  { type: 'mergeFinished', url: 'blob:test/1', size: 1, filename: 'x.ts' },
-  { url: 'chrome-extension://test/offscreen.html' },
-  () => {}
-);
-await new Promise((resolve) => setTimeout(resolve, 20));
 
 /* 2) 再贴一次同一个 m3u8：已在队列里，应该被去重拦下 */
 log.merge.length = 0;
@@ -151,6 +142,7 @@ try { await ctx.captureFromUrl('blob:https://x/abc'); } catch (error) { protocol
 check('拒绝 blob/javascript 协议', /不支持/.test(protocolError), protocolError);
 
 /* 7) 页面里没有流地址时的报错 */
+ctx.SNIFF_TIMEOUT_MS = 300;
 let emptyError = '';
 try { await ctx.captureFromUrl('https://example.com/'); } catch (error) { emptyError = error.message; }
 check('无流地址给出可操作提示', /没找到|页面打开失败/.test(emptyError), emptyError.slice(0, 60));
@@ -181,12 +173,9 @@ check('无流地址给出可操作提示', /没找到|页面打开失败/.test(e
 /* 7.2) 嗅探超时给出可操作提示 */
 {
   log.created.length = 0;
-  const prevTimeout = ctx.SNIFF_TIMEOUT_MS;
-  ctx.SNIFF_TIMEOUT_MS = 300;
   let err = '';
   try { await ctx.captureFromUrl('https://media.example/dynamic/2.html'); } catch (e) { err = e.message; }
-  ctx.SNIFF_TIMEOUT_MS = prevTimeout || 15000;
-  check('嗅探超时提示先播放再合并', /没找到 m3u8/.test(err) && /点播放|嗅探/.test(err), err.slice(0, 80));
+  check('嗅探超时提示先播放再合并', /没找到 m3u8/.test(err) && /点击播放/.test(err), err.slice(0, 80));
 }
 
 /* 7.3) 删除单条 / 清空已结束 */
@@ -210,6 +199,18 @@ check('无流地址给出可操作提示', /没找到|页面打开失败/.test(e
 }
 
 /* 8) 批量解析与去重 */
+{
+  const url = 'https://a.com/one.m3u8?token=a,b;c';
+  const r = ctx.parseBatch(url + ',https://b.example/2.m3u8 https://b.example/3.m3u8');
+  check('批量：保留签名里的逗号和分号', r.urls.length === 3 && r.urls[0] === url, JSON.stringify(r));
+  const batch = await ctx.captureFromUrl(url + '\nhttps://b.example/2.m3u8\nhttps://b.example/2.m3u8');
+  check('粘贴多行 m3u8 时保留签名并去重', batch.kind === 'batch' && batch.queued === 2 && batch.dup === 1 && log.merge.includes(url));
+  for (const id of batch.ids) await ctx.removeTask(id);
+  const candidates = ctx.extractCandidates('http://site.test', '<video src="//cdn.test/file.m3u8?x=1&amp;y=2">');
+  check('解析协议相对地址和 HTML 转义查询参数', candidates[0].url === 'http://cdn.test/file.m3u8?x=1&y=2');
+  check('脚本文件或查询参数中的伪后缀不触发合并',
+    !ctx.extractCandidates(PAGE, '"https://a.com/test.m3u8.js" "https://a.com/watch?x=a.m3u8"').length);
+}
 {
   const r = ctx.parseBatch('https://a.com/1.m3u8\n  https://a.com/1.m3u8  \nhttps://a.com/2.m3u8', []);
   check('批量：同一次提交内去重', r.urls.length === 2 && r.dup.length === 1, JSON.stringify(r));
@@ -258,6 +259,36 @@ check('无流地址给出可操作提示', /没找到|页面打开失败/.test(e
   let other = null;
   log.nameListener({ url: 'https://cdn.example/a.mp4' }, (s) => { other = s; });
   check('文件名兜底：其他下载不干预', other === undefined, JSON.stringify(other));
+}
+
+/* 多格式直链：不合并，原样交给浏览器下载器 */
+{
+  const cases = [
+    ['https://cdn.example/movie.mov', 'mov'],
+    ['https://cdn.example/movie.mkv?sig=1', 'mkv'],
+    ['https://cdn.example/part.m4s', 'm4s'],
+    ['https://cdn.example/track.m4a', 'm4a'],
+    ['https://cdn.example/old.wmv', 'wmv']
+  ];
+  for (const [url, ext] of cases) {
+    log.download.length = 0;
+    let r = null;
+    try { r = await ctx.captureFromUrl(url); } catch (e) { r = { error: e.message }; }
+    const okDownload = r && r.kind === 'download' && log.download.length === 1 && String(log.download[0].filename).endsWith('.' + ext);
+    check(`直链：${ext} 走下载并保留扩展名`, okDownload, JSON.stringify({ r, d: log.download }));
+  }
+  log.download.length = 0;
+  let jpg = null;
+  try { jpg = await ctx.captureFromUrl('https://cdn.example/cover.jpg'); } catch (e) { jpg = { error: e.message }; }
+  check('直链：非媒体后缀不当直链下载', !jpg || jpg.kind !== 'download', JSON.stringify(jpg));
+}
+
+/* 播放页里只有一个直链时，同样走下载而不是合并 */
+{
+  pages.set('https://media.example/single-mp4.html', '<html><head><title>单文件示例</title></head><body><a href="https://cdn.example/single.mp4">play</a></body></html>');
+  log.download.length = 0;
+  const r = await ctx.captureFromUrl('https://media.example/single-mp4.html');
+  check('页面内单个 mp4 直链：走下载分支', r.kind === 'download' && log.download.length === 1, JSON.stringify(r));
 }
 
 console.log(results.join('\n'));

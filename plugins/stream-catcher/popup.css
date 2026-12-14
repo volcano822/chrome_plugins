@@ -113,7 +113,7 @@ h2 {
 }
 
 select,
-.input-row input {
+.input-row :is(input, textarea) {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -135,6 +135,7 @@ button {
 
 button:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 input:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--brand) 35%, transparent);
   outline-offset: 2px;
@@ -202,15 +203,26 @@ button.link {
 
 .input-row {
   display: flex;
+  align-items: flex-start;
   gap: 6px;
 }
 
-.input-row input {
+.input-row :is(input, textarea) {
   flex: 1;
   padding: 6px 8px;
 }
 
-.input-row input::placeholder { color: #98a2b3; }
+.input-row textarea { resize: none; }
+.skip-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.skip-option input { margin: 0; accent-color: var(--brand); }
+.input-row :is(input, textarea)::placeholder { color: var(--muted); }
 
 .streams {
   max-height: 180px;
@@ -274,7 +286,10 @@ button.link {
   margin: 0;
   color: var(--danger);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
+
+.msg:empty { display: none; }
 
 .legal {
   display: grid;
@@ -324,7 +339,7 @@ button.link {
 }
 .task-tools:empty { display: none; }
 .task-count { color: var(--muted); font-size: 11px; }
-.tasks { margin-top: 4px; }
+.tasks { margin-top: 4px; max-height: 255px; overflow-y: auto; }
 .tasks:empty { display: none; }
 
 .task {

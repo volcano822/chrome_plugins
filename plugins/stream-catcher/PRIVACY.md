@@ -1,35 +1,30 @@
 # 隐私政策 · Stream Catcher
 
-最后更新：2026-12-07
+最后更新：2026-12-14
 
-Stream Catcher（下称"本扩展"）是一个在浏览器本地把视频流保存为文件的开源扩展。本政策的结论只有一句：**本扩展不收集、不存储、不上传你的任何数据，所有处理都在你的浏览器里完成。**
+Stream Catcher 在浏览器内处理录制、合并和授权校验。**扩展不会向开发者上传你的媒体文件、播放地址、授权码或使用记录。** 它会保存运行所需的本地数据，并访问你指定的网页和媒体服务器。
 
 ## 1. 我们不做的事
 
-- 没有账号系统，不要求登录，不需要邮箱或手机号。
-- 没有服务器，不向开发者或任何第三方回传数据。
-- 没有统计、埋点、崩溃上报、广告或 A/B 测试 SDK。
-- 不含任何远程加载的代码，全部逻辑随扩展包一起分发；扩展更新只通过 Chrome 应用商店进行。
-- 不读取、不修改、不注入你浏览的网页内容。
+- 无需注册或登录开发者账号。
+- 没有统计、广告、埋点或崩溃上报。
+- 不向浏览页面注入脚本，不修改页面内容。扩展代码随安装包提供。
 
 ## 2. 本地处理的数据
 
-| 数据 | 用途 | 存放位置 | 生命周期 |
-| --- | --- | --- | --- |
-| 当前标签页标题、网址 | 生成默认文件名；判断能否在当前页面抓取 | 不落盘 | 关闭扩展弹窗即释放 |
-| 嗅探到的媒体地址（如 `.m3u8`、`.mp4`） | 在弹窗中列出，供你选择下载 | `chrome.storage.session`（仅内存） | 关闭浏览器、关闭该标签页或重新加载页面即清除 |
-| 录制/合并运行状态（是否录制中、已录体积、合并进度） | 弹窗展示进度，避免任务重复启动 | `chrome.storage.session`（仅内存） | 同上 |
-| 你生成的文件 | 保存到你的"下载"目录 | 你的本地磁盘 | 由你自己管理 |
-| 试用起始时间、license key | 判断试用是否到期、校验授权 | `chrome.storage.local`（本机磁盘） | 直到你清除浏览器数据或点击"清除已保存的 key" |
-
-`chrome.storage.session` 是 Chrome 提供的内存级存储，**不会写入磁盘**，也不参与 Chrome 同步。
-
-授权信息（试用起始时间、license key）用的是 `chrome.storage.local`，会存在本机磁盘上，但**只留在你自己的电脑里**：校验是离线签名验证，插件不向任何服务器请求授权状态，也不会上报 key、订单号或使用行为。清除浏览器数据或点击弹窗里的"清除已保存的 key"即可删除。
+| 数据 | 用途与存放位置 | 保留时间 |
+| --- | --- | --- |
+| 各标签页请求中识别的媒体地址，可能带签名参数 | 扩展后台内存中按标签页缓存，弹窗展示当前页候选 | 页面导航、标签页关闭或后台服务被浏览器回收时清除 |
+| 任务标题、原始地址、进度、下载 ID、文件名及录制状态 | `chrome.storage.session` 保存会话状态，便于后台恢复和跟踪下载 | 可删除已结束的任务。最近保存的文件名等会话数据随浏览器会话结束而清除 |
+| 录制片段及合并数据 | 录制用 Blob 缓存。合并优先写入扩展的本地临时文件系统（OPFS），不可用时回退到内存 | 下载完成、中断、取消或处理失败后释放对应资源。异常退出留下的临时目录会在下次初始化合并存储时尝试清理 |
+| 试用起始时间、授权码、并发数和分片筛选偏好 | `chrome.storage.local` 仅保存在本机，不参与 Chrome 同步 | “清除已保存的 key”只删除授权码。卸载扩展会删除其本地存储 |
+| 保存的媒体文件及浏览器下载记录 | 由 Chrome 和操作系统管理 | 用户自行管理，删除扩展任务不会删除已保存文件或浏览器记录 |
 
 ## 3. 网络请求
 
-本扩展只发起一类网络请求：**下载你要保存的媒体本身**。
-请求直接发往媒体地址所在的服务器（例如站点自己的 CDN），携带该站点的 Cookie，以便获取需要登录才能访问的分片。这些请求不经过任何中转服务器，也不包含开发者可读取的副本。除此之外没有任何对外连接。
+- 提交播放页时，扩展会读取该页 HTML，提取标题和媒体候选。若没有找到候选，扩展会尝试在后台标签页加载该页面，检测到播放列表或等待约 15 秒后关闭。页面自身可能执行脚本、加载第三方资源。
+- 合并时直接请求播放列表、初始化段、媒体分片及必要的 HLS 密钥。请求可能携带浏览器允许发送的站点 Cookie。媒体直链由 Chrome 下载器处理。
+- 授权校验在本机离线完成。点击“购买 license”会打开外部购买页，购买页和付款服务按各自规则处理访问或交易。
 
 ## 4. 权限与用途
 
@@ -38,13 +33,11 @@ Stream Catcher（下称"本扩展"）是一个在浏览器本地把视频流保�
 | `tabCapture` | 在你点击"开始录制"后，录制**当前这一个标签页**的画面与声音 |
 | `offscreen` | Manifest V3 的后台脚本没有 DOM 与 `MediaRecorder`，录制与分片合并放在 offscreen 文档中执行 |
 | `downloads` | 把录制或合并得到的文件保存到你本机 |
-| `storage` | 保存上面提到的会话级运行状态 |
+| `storage` | 保存会话状态、本机偏好和离线授权信息 |
 | `activeTab` | 你点击扩展图标后，读取当前标签页的标题与网址 |
-| `tabs` | 获取标签页标题用于文件名；标签页被关闭时自动停止录制 |
+| `tabs` | 获取标签页标题，关闭录制标签页时停止录制，按需打开及关闭临时播放页 |
 | `webRequest` | **只读观察**请求网址，识别出 `.m3u8`、`.mp4` 等媒体地址供你选择。不修改请求、不拦截请求、不读取请求体或响应体 |
 | `<all_urls>` | 媒体地址可能出现在任何站点上，因此嗅探需要对任意站点生效；这也是"手动输入播放页地址"解析所需 |
-
-这些权限都只在本地使用，不构成任何形式的数据外传。
 
 ## 5. 第三方网站
 
@@ -60,19 +53,16 @@ Stream Catcher（下称"本扩展"）是一个在浏览器本地把视频流保�
 
 ## 8. 联系方式
 
-问题与安全报告请通过仓库 Issues 提交：
+安全问题请按 [安全报告说明](../../SECURITY.md) 私下反馈。一般问题可提交到仓库 Issues，请勿附带真实授权码、签名地址或私人媒体。
+
 <https://github.com/volcano822/chrome_plugins/issues>
 
 ---
 
 ## English summary
 
-Stream Catcher saves video streams to local files entirely inside your browser. It has no servers, no analytics, no accounts and no remote code. It does not read, modify or inject into the pages you visit.
+Stream Catcher processes media locally. The extension sends no usage reports, media, URLs or license keys to the developer. It observes media request URLs per tab in memory and does not inject scripts. Submitting a playback page fetches its HTML and may open a temporary background tab for up to 15 seconds. Sites may load third-party resources. The browser may send applicable cookies when requesting pages, playlists, media or HLS keys. License verification is offline. Clicking the purchase link opens an external site.
 
-The extension stores session-scoped state (sniffed media URLs, recording/merge progress) in `chrome.storage.session`, which lives in memory and is cleared when the browser or the tab closes. License data (trial start time and the license key you paste in) is stored in `chrome.storage.local` on your own machine; license checks are offline signature verifications and never contact a server. Network requests go only to the media servers you are already accessing, using your existing cookies, so that protected segments can be downloaded; nothing is relayed to the developer. Files are written to your own Downloads folder.
+The extension keeps task URLs, titles, progress and download metadata in session storage. Local storage holds the trial start time, optional license key and merge preferences. Clearing the key leaves other settings intact. Recordings use browser-managed blobs. Merging uses temporary OPFS files or memory. Cleanup runs after the download ends or processing fails. Leftovers from an unexpected shutdown are checked when merge storage is initialized again. Removing a task leaves saved files and Chrome download history intact.
 
-Permissions are used as follows: `tabCapture` records the current tab after you click Start; `offscreen` hosts recording and segment merging because MV3 service workers lack DOM and `MediaRecorder`; `downloads` saves the result; `storage` keeps session state; `activeTab`/`tabs` read the current tab title and URL for filenames and stop recording on tab close; `webRequest` is used read-only to observe request URLs and list media candidates — requests are never modified, blocked or inspected; `<all_urls>` is required because media can be served by any site.
-
-Content you save belongs to third parties. The extension does not bypass access controls or DRM. Please save only content you have the right to save.
-
-Contact: <https://github.com/volcano822/chrome_plugins/issues>
+Please save only content you have the right to save. For private security reports, follow [SECURITY.md](../../SECURITY.md).

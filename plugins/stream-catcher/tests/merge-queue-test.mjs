@@ -38,7 +38,7 @@ class FakeFileHandle {
       entry.size += copy.length;
     };
     const ws = new WritableStream({ write: append });
-    ws.write = async (chunk) => append(chunk);
+    ws.write = async (chunk) => append(chunk instanceof Blob ? new Uint8Array(await chunk.arrayBuffer()) : chunk);
     return ws;
   }
   async getFile() {
@@ -125,9 +125,11 @@ async function makeEnv({ withOpfs = true, delay = 6, playlists = [] } = {}) {
     }
   };
 
+  let seq = 0;
+  const revoked = [];
   class StubURL extends URL {}
-  StubURL.createObjectURL = (b) => { lastBlob = b; return 'blob:stub'; };
-  StubURL.revokeObjectURL = () => {};
+  StubURL.createObjectURL = (b) => { lastBlob = b; return 'blob:stub/' + ++seq; };
+  StubURL.revokeObjectURL = (url) => { revoked.push(url); };
 
   const root = new FakeDir('root');
   const ctx = {
@@ -155,7 +157,7 @@ async function makeEnv({ withOpfs = true, delay = 6, playlists = [] } = {}) {
   vm.createContext(ctx);
   vm.runInContext(namingSrc + '\n' + src, ctx);
 
-  return { ctx, root, messages, playlistHits, stats: () => ({ maxInFlight }) };
+  return { ctx, root, messages, playlistHits, revoked, stats: () => ({ maxInFlight }) };
 }
 
 /* 等队列跑空：任务进入 saving / failed / canceled 且数量达到预期 */
@@ -331,6 +333,32 @@ function readFile(dir, name) {
   await waitSettled(env.messages, 2);
   await env.ctx.cleanupMerge('K1');
   check('清理：只删掉指定任务的目录', !taskDir(env.root, 'K1') && !!taskDir(env.root, 'K2'));
+}
+
+/* 8. 超过五个任务等待保存，不应提前释放未完成下载的 Blob */
+{
+  const playlists = Array.from({ length: 7 }, (_, i) => makePlaylist('wait' + i, 1));
+  const env = await makeEnv({ playlists });
+  env.ctx.enqueueTasks(playlists.map((p, i) => ({ id: 'W' + i, url: p.playlist })));
+  await waitSettled(env.messages, 7);
+  check('等待保存：七个 Blob 均仍可用', env.revoked.length === 0 &&
+    env.messages.filter((m) => m.type === 'mergeFinished').length === 7);
+  await env.ctx.cleanupMerge('W0');
+  await env.ctx.cleanupMerge('W0');
+  check('等待保存：只释放指定任务一次', env.revoked.join() === 'blob:stub/1');
+}
+
+/* 9. 失败必须先停止整组请求，后续任务才能开始。 */
+{
+  const bad = makePlaylist('bad', 30);
+  bad.routes.delete('https://cdn.test/bad/bad-0.ts');
+  const good = makePlaylist('good', 6);
+  const env = await makeEnv({ playlists: [bad, good] });
+  env.ctx.enqueueTasks([bad, good].map((p, i) => ({ id: 'retry' + i, url: p.playlist, concurrency: 2 })));
+  const settled = await waitSettled(env.messages, 2);
+  check('分片失败：原错误保留，后续任务继续', settled?.get('retry0') === 'failed' &&
+    settled.get('retry1') === 'saving' && env.messages.some((m) => /404/.test(m.task?.error)));
+  check('分片失败：没有越过并发上限，失败任务已清理', env.stats().maxInFlight <= 2 && !taskDir(env.root, 'retry0'));
 }
 
 console.log('');
