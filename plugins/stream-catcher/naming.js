@@ -140,10 +140,12 @@ function buildFilename({ title, ext, hint, at } = {}) {
   return `${name}.${(ext || 'webm').replace(/^\./, '')}`;
 }
 
-/** 直链下载：尽量沿用远端文件名，太泛就用域名+时间戳兜底 */
-function buildDownloadName({ url, remoteName, at } = {}) {
+/** 直链下载：尽量沿用远端文件名，太泛就用域名+时间戳兜底。
+   无后缀地址（如 /play?id=1）按响应头推断的格式补扩展名。 */
+function buildDownloadName({ url, remoteName, ext: extHint, at } = {}) {
   const m = /\.([a-z0-9]{2,5})$/i.exec(remoteName || '');
-  const ext = m ? m[1].toLowerCase() : 'mp4';
+  const hint = String(extHint || '').replace(/^\./, '').toLowerCase();
+  const ext = m ? m[1].toLowerCase() : (/^[a-z0-9]{2,5}$/.test(hint) ? hint : 'mp4');
   const bare = cleanSegment((remoteName || '').replace(/\.[a-z0-9]{2,5}$/i, ''));
   if (bare && !GENERIC_NAME.test(bare)) {
     return `${bare} ${stampName(at)}.${ext}`;

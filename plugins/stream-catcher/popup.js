@@ -505,7 +505,7 @@ async function captureUrl() {
     // 由后台统一判断单条 / 批量，避免把签名参数里的逗号、分号当成分隔符。
     const r = await send({ type: 'captureUrl', url: raw });
     if (r.kind === 'candidates') {
-      msg.textContent = `找到 ${r.candidates.length} 个媒体地址：m3u8 可合并，其他格式点「直接下载」原样保存。`;
+      msg.textContent = `找到 ${r.candidates.length} 个媒体地址：m3u8 可合并，mp4 等直链点「直接下载」原样保存，分片式 DASH（.mpd）请用「录制」。`;
       listBox.replaceChildren(...r.candidates.map((item) => makeItem(item, msg)));
       return;
     }

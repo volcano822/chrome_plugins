@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号采用语义化版本。
 
+## 1.3.6 - 2026-12-15
+
+### Added
+
+- 无后缀播放列表也能抓：站点常用 `/play?id=8`、`/hls/index`、`/stream/abc` 这类地址，插件改为按响应头 `Content-Type` 识别 m3u8/mpd，检测列表里可直接合并。
+- 单文件 DASH（`.mpd`）直接保存：`Representation` 下只有整片 `BaseURL`、没有分片模板时，挑最高码率原样交给浏览器下载；分片式 DASH 明确提示改用录制。
+- 无后缀的音视频直链按响应头补扩展名（`video/webm` 落成 `.webm`），不再一律当 `.mp4`。
+
+### Changed
+
+- 检测列表在已经找到播放列表时折叠 `.ts`/`.m4s`/`.aac` 分片，避免把碎片当成整片下载；`video/mp4` 之类的分片响应不会被误判进候选。
+- 播放页返回媒体或播放列表时直接分流处理，不再白读一遍 HTML。
+
 ## 1.3.5 - 2026-12-14
 
 ### Added

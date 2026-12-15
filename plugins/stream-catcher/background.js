@@ -49,19 +49,69 @@ function persistSoft() {
 /* ---------------- 媒体地址嗅探 ---------------- */
 
 /* 可识别并保存的媒体格式：音视频直链一律交给浏览器下载器原样保存，
-   m3u8 走合流，mpd 只识别不合并。 */
+   m3u8 走合流，mpd 只识别；单文件 DASH 由解析分支单独处理。 */
 const VIDEO_EXTS = ['m3u8', 'mpd', 'ts', 'm2ts', 'mts', 'm4s', 'mp4', 'm4v', 'mov', 'mkv', 'webm', 'flv', 'f4v', 'avi', '3gp', 'ogv', 'mpg', 'mpeg', 'wmv'];
 const AUDIO_EXTS = ['aac', 'm4a', 'mp3', 'flac', 'ogg', 'wav'];
 const MEDIA_EXTS = [...VIDEO_EXTS, ...AUDIO_EXTS];
 const MEDIA_RE = new RegExp('\\.(' + MEDIA_EXTS.join('|') + ')$', 'i');
 
-function sniff(tabId, url) {
-  const m = MEDIA_RE.exec(url.split(/[?#]/, 1)[0]);
-  if (!m) return;
+/* 很多站点用无后缀地址（/play?id=8、/hls/index、/stream/abc），后缀判断会漏。
+   响应头里的 Content-Type 比地址更像真相：播放列表类型直接采信；
+   音视频类型只用于给「贴地址」的无后缀直链补扩展名，不参与嗅探，
+   避免把 fMP4 分片当成整片放进检测列表。 */
+const MIME_TYPE = new Map([
+  ['application/vnd.apple.mpegurl', 'm3u8'],
+  ['application/x-mpegurl', 'm3u8'],
+  ['audio/mpegurl', 'm3u8'],
+  ['audio/x-mpegurl', 'm3u8'],
+  ['application/dash+xml', 'mpd'],
+  ['video/mp4', 'mp4'],
+  ['video/x-m4v', 'm4v'],
+  ['video/quicktime', 'mov'],
+  ['video/webm', 'webm'],
+  ['video/x-matroska', 'mkv'],
+  ['video/x-flv', 'flv'],
+  ['video/mp2t', 'ts'],
+  ['video/3gpp', '3gp'],
+  ['video/ogg', 'ogv'],
+  ['video/mpeg', 'mpg'],
+  ['video/x-msvideo', 'avi'],
+  ['video/x-ms-wmv', 'wmv'],
+  ['audio/mp4', 'm4a'],
+  ['audio/aac', 'aac'],
+  ['audio/mpeg', 'mp3'],
+  ['audio/flac', 'flac'],
+  ['audio/ogg', 'ogg'],
+  ['audio/wav', 'wav'],
+  ['audio/x-wav', 'wav']
+]);
+const PLAYLIST_TYPES = new Set(['m3u8', 'mpd']);
+
+function typeFromMime(headers, playlistsOnly) {
+  if (!Array.isArray(headers)) return null;
+  const header = headers.find((h) => String((h && h.name) || '').toLowerCase() === 'content-type');
+  if (!header) return null;
+  const mime = String(header.value || '').split(';')[0].trim().toLowerCase();
+  const type = MIME_TYPE.get(mime) || null;
+  if (!type || (playlistsOnly && !PLAYLIST_TYPES.has(type))) return null;
+  return type;
+}
+
+function typeFromPath(url) {
+  const m = MEDIA_RE.exec(String(url || '').split(/[?#]/, 1)[0]);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function remember(tabId, url, type) {
+  if (!type) return;
   let bucket = sniffed.get(tabId);
   if (!bucket) sniffed.set(tabId, (bucket = new Map()));
-  if (bucket.has(url)) return;
-  bucket.set(url, { url, type: m[1].toLowerCase(), ts: Date.now() });
+  const prev = bucket.get(url);
+  if (prev) {
+    if (!prev.type) prev.type = type;
+    return;
+  }
+  bucket.set(url, { url, type, ts: Date.now() });
   if (bucket.size > 200) {
     // 先淘汰分片，避免长视频的入口地址被后续分片挤掉。
     for (const item of bucket.values()) {
@@ -72,6 +122,10 @@ function sniff(tabId, url) {
     }
     bucket.delete(bucket.keys().next().value);
   }
+}
+
+function sniff(tabId, url) {
+  remember(tabId, url, typeFromPath(url));
 }
 
 chrome.webRequest.onBeforeRequest.addListener(
@@ -85,6 +139,19 @@ chrome.webRequest.onBeforeRequest.addListener(
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'object', 'other', 'main_frame'] }
 );
+
+/* 无后缀的播放列表只能靠响应头认出来。只收 m3u8/mpd，分片不进列表。 */
+if (chrome.webRequest.onHeadersReceived) {
+  chrome.webRequest.onHeadersReceived.addListener(
+    (d) => {
+      if (d.tabId < 0) return;
+      if (typeFromPath(d.url)) return; // 有后缀的已由 onBeforeRequest 记录
+      remember(d.tabId, d.url, typeFromMime(d.responseHeaders, true));
+    },
+    { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'object', 'other'] },
+    ['responseHeaders']
+  );
+}
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   sniffed.delete(tabId);
@@ -119,9 +186,12 @@ async function sniffPageStream(url, timeoutMs = SNIFF_TIMEOUT_MS) {
     while (Date.now() - started < timeoutMs) {
       const bucket = sniffed.get(tabId);
       if (bucket) {
-        for (const item of bucket.values()) {
-          if (item.type === 'm3u8') return item.url;
-        }
+        const items = [...bucket.values()];
+        const playlist = items.find((i) => i.type === 'm3u8');
+        if (playlist) return playlist;
+        // 只有 DASH 的站点：返回 mpd，交给单文件分支或给出录制提示
+        const dash = items.find((i) => i.type === 'mpd');
+        if (dash) return dash;
       }
       await new Promise((r) => setTimeout(r, SNIFF_POLL_MS));
     }
@@ -248,7 +318,7 @@ function splitInput(raw) {
   return String(raw || '').trim().split(/(?:[\r\n]+|[ \t,，、;；]+(?=(?:[a-z][\w+.-]*:|\/\/|(?:[\w-]+\.)+[\w-]+\/)))/i).filter(Boolean);
 }
 
-function parseBatch(raw, existing = []) {
+function parseBatch(raw, existing = [], allowNoSuffix = false) {
   const seen = new Set(existing);
   const urls = [];
   const dup = [];
@@ -259,7 +329,8 @@ function parseBatch(raw, existing = []) {
     let u;
     try {
       u = normalizeUrl(s);
-      if (!/\.m3u8$/i.test(new URL(u).pathname)) throw new Error('批量仅支持 m3u8');
+      const path = new URL(u).pathname;
+      if (!/\.m3u8$/i.test(path) && !allowNoSuffix) throw new Error('批量仅支持 m3u8');
     } catch (_) {
       bad.push(s);
       continue;
@@ -291,7 +362,7 @@ function markFailed(task, error) {
 
 let taskSeq = 0;
 
-async function startBatch(raw, pageTitle) {
+async function startBatch(raw, pageTitle, allowNoSuffix = false) {
   await hydrated;
   await requireLicense();
   const settings = await readMergeSettings();
@@ -308,7 +379,7 @@ async function startBatch(raw, pageTitle) {
   await ensureOffscreen();
   // 从去重到登记之间不 await，避免两次并发提交读到同一份旧队列。
   const active = state.tasks.filter(isActive).map((t) => canonicalUrl(t.url));
-  const { urls, dup, bad } = parseBatch(raw, active);
+  const { urls, dup, bad } = parseBatch(raw, active, allowNoSuffix);
   if (!urls.length) {
     if (dup.length) throw new Error(`这 ${dup.length} 个地址已经在队列里了`);
     if (bad.length) throw new Error('批量仅支持 m3u8，播放页或直链请单独输入');
@@ -344,8 +415,21 @@ async function startBatch(raw, pageTitle) {
   return { queued: tasks.length, dup: dup.length, bad: bad.length, ids: tasks.map((t) => t.id) };
 }
 
-async function startMerge(url, pageTitle) {
-  return startBatch([url], pageTitle);
+async function startMerge(url, pageTitle, verified = false) {
+  return startBatch([url], pageTitle, verified);
+}
+
+/* 检测列表里的地址没有后缀也可能是播放列表（响应头认出来的）。
+   只有确认过是 m3u8 的地址才放行无后缀合流。 */
+function isVerifiedPlaylist(url) {
+  if (typeFromPath(url) === 'm3u8') return true;
+  const key = canonicalUrl(url);
+  for (const bucket of sniffed.values()) {
+    for (const item of bucket.values()) {
+      if (item.type === 'm3u8' && canonicalUrl(item.url) === key) return true;
+    }
+  }
+  return false;
 }
 
 // 从列表里删掉一个任务（连带取消它、清掉它的临时目录）
@@ -432,9 +516,9 @@ function extractCandidates(pageUrl, html) {
   return list.sort((a, b) => rank(a) - rank(b));
 }
 
-async function autoMerge(url, title, candidates, via) {
+async function autoMerge(url, title, candidates, via, verified = false) {
   try {
-    await startMerge(url, title);
+    await startMerge(url, title, verified);
     return { kind: 'merge', target: url, candidates, via };
   } catch (e) {
     if (e.code !== 'LICENSE_REQUIRED') throw e;
@@ -449,10 +533,18 @@ async function readPage(url) {
   const signal = AbortSignal.timeout(20000);
   try {
     const res = await fetch(url, { credentials: 'include', signal });
-    if (!res.ok) throw new Error('页面打开失败：HTTP ' + res.status);
-    if (/^(video|audio)\//i.test(res.headers.get('content-type') || '')) {
+    if (!res.ok && res.status !== 206) throw new Error('页面打开失败：HTTP ' + res.status);
+    // 先看响应类型：播放列表和音视频直链都不该当成网页读。
+    const header = [{ name: 'content-type', value: res.headers.get('content-type') || '' }];
+    const playlistType = typeFromMime(header, true);
+    if (playlistType) {
+      const text = await readHead(res, 512 * 1024);
+      return { playlistType, text, pageUrl: res.url || url };
+    }
+    const mediaType = typeFromMime(header, false);
+    if (mediaType) {
       await res.body?.cancel();
-      throw new Error('该地址返回媒体数据，请使用带文件扩展名的直链');
+      return { mediaType, pageUrl: res.url || url };
     }
     const reader = res.body?.getReader();
     if (!reader) throw new Error('页面内容为空');
@@ -483,12 +575,65 @@ function isDirectPath(pathname) {
   return DIRECT_EXT.some((e) => p.endsWith(e));
 }
 
-async function directDownload(url, pathname) {
+async function directDownload(url, pathname, extHint) {
   const remoteName = safeDecode(String(pathname || '').split('/').pop() || '');
-  const filename = buildDownloadName({ url, remoteName });
+  const filename = buildDownloadName({ url, remoteName, ext: extHint });
   const id = await chrome.downloads.download({ url, filename, saveAs: true });
   trackDownload(id, { filename });
   return { kind: 'download', filename };
+}
+
+/* 只读响应开头，读完就断开，避免把整片读进内存。 */
+async function readHead(res, limit) {
+  const reader = res.body && res.body.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  try {
+    while (size < limit) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+      if (text.length >= limit * 2) break;
+    }
+  } finally {
+    try { await reader.cancel(); } catch (_) {}
+  }
+  return text + decoder.decode();
+}
+
+/* 单文件 DASH：Representation 直接给了整片 BaseURL、没有分片模板时，
+   原样下载即可（这类 mpd 就相当于一个换了写法的直链清单）。
+   分片式 DASH 需要音视频分别下载再封装，插件暂不处理。 */
+function mpdDirectUrl(xml, baseUrl) {
+  const body = String(xml || '').replace(/<!--[\s\S]*?-->/g, '');
+  if (/<SegmentTemplate\b|<SegmentList\b/.test(body)) return null;
+  let best = null;
+  for (const [, attrs, inner] of body.matchAll(/<Representation\b([^>]*)>([\s\S]*?)<\/Representation>/g)) {
+    if (/<SegmentTemplate\b|<SegmentList\b/.test(inner)) continue;
+    const base = /<BaseURL[^>]*>([^<]+)<\/BaseURL>/.exec(inner);
+    if (!base) continue;
+    const bw = Number((/\bBANDWIDTH="(\d+)"/.exec(attrs) || [])[1] || 0);
+    if (!best || bw > best.bw) best = { bw, url: base[1].trim() };
+  }
+  if (!best) return null;
+  try {
+    return new URL(best.url, baseUrl).href;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function handleDash(url, xml, title) {
+  const direct = mpdDirectUrl(xml, url);
+  if (direct) {
+    const pathname = new URL(direct).pathname;
+    const type = typeFromPath(direct);
+    return directDownload(direct, pathname, type && !PLAYLIST_TYPES.has(type) ? type : null);
+  }
+  throw new Error('这是分片式 DASH（.mpd）播放列表，暂不支持合流；请在播放页点「录制」保存');
 }
 
 async function captureFromUrl(rawUrl) {
@@ -507,25 +652,56 @@ async function captureFromUrl(rawUrl) {
   // 2) 单文件直链：交给浏览器下载器原样保存，不经过内存
   if (isDirectPath(path)) return directDownload(url, pathname);
 
-  // 3) 当成播放页：抓 HTML 里出现的流地址
-  const { html, pageUrl } = await readPage(url);
+  // 3) 当成播放页或播放列表入口：先按响应类型分流，再抓 HTML 里的流地址
+  const page = await readPage(url);
+  if (page.playlistType === 'm3u8') {
+    if (!/^#EXTM3U/m.test(page.text.trim())) throw new Error('该地址返回的不是有效的 HLS 播放列表');
+    return autoMerge(url, titleFromUrl(url), [], 'url', true);
+  }
+  if (page.playlistType === 'mpd') {
+    return handleDash(url, page.text, titleFromUrl(url));
+  }
+  if (page.mediaType) {
+    // 无后缀的音视频直链：按响应头补扩展名后直接保存
+    return directDownload(page.pageUrl || url, pathname, page.mediaType);
+  }
+
+  const { html, pageUrl } = page;
   const pageTitle = titleFromHtml(html) || titleFromUrl(url);
   const candidates = extractCandidates(pageUrl, html).map((c) => ({ ...c, title: pageTitle }));
   if (!candidates.length) {
     // HTML 里没有：后台打开页面，等播放器自己去请求流地址
-    const sniffedUrl = await sniffPageStream(url);
-    if (sniffedUrl) {
-      return autoMerge(sniffedUrl, pageTitle, candidates, 'sniff');
+    const sniffed = await sniffPageStream(url);
+    if (sniffed && sniffed.type === 'm3u8') {
+      return autoMerge(sniffed.url, pageTitle, candidates, 'sniff', true);
     }
-    throw new Error('页面里没找到 m3u8 地址，请在播放页点击播放，再从下方的检测列表里合并');
+    if (sniffed && sniffed.type === 'mpd') {
+      return readDash(sniffed.url, pageTitle, candidates);
+    }
+    throw new Error('页面里没找到可合并的流地址（m3u8），请在播放页点击播放，再从下方的检测列表里选择');
   }
   if (candidates.length === 1) {
     const only = candidates[0];
     if (only.type === 'm3u8') return autoMerge(only.url, pageTitle, candidates);
+    if (only.type === 'mpd') return readDash(only.url, pageTitle, candidates);
     const onlyPath = new URL(only.url).pathname;
     if (isDirectPath(onlyPath)) return directDownload(only.url, onlyPath);
   }
   return { kind: 'candidates', candidates, pageUrl: url, pageTitle };
+}
+
+/* 页面里只找到一个 mpd 时也尝试单文件直链下载 */
+async function readDash(url, pageTitle, candidates) {
+  const signal = AbortSignal.timeout(20000);
+  try {
+    const res = await fetch(url, { credentials: 'include', signal });
+    if (!res.ok) throw new Error('页面打开失败：HTTP ' + res.status);
+    const xml = await readHead(res, 512 * 1024);
+    return handleDash(url, xml, pageTitle);
+  } catch (e) {
+    if (e && /分片式 DASH/.test(e.message || '')) throw e;
+    return { kind: 'candidates', candidates: candidates.filter((c) => c.type !== 'm3u8'), pageUrl: url, pageTitle };
+  }
 }
 
 /* ---------------- 下载落地 ---------------- */
@@ -648,10 +824,14 @@ async function buildState(tabId) {
     id = t && t.id;
   }
   const bucket = sniffed.get(id) || new Map();
-  const streams = [...bucket.values()].sort((a, b) => {
-    const rank = (x) => (x.type === 'm3u8' ? 0 : x.type === 'mpd' ? 1 : 2);
-    return rank(a) - rank(b) || b.ts - a.ts;
-  });
+  // 检测到播放列表后，分片地址就不再展示：点了只会下一个碎片。
+  const all = [...bucket.values()].filter((x) => x.type);
+  const hasPlaylist = all.some((x) => PLAYLIST_TYPES.has(x.type));
+  const streams = (hasPlaylist ? all.filter((x) => !/^(ts|m4s|aac)$/.test(x.type)) : all)
+    .sort((a, b) => {
+      const rank = (x) => (x.type === 'm3u8' ? 0 : x.type === 'mpd' ? 1 : DIRECT_EXT.includes('.' + x.type) ? 2 : 3);
+      return rank(a) - rank(b) || b.ts - a.ts;
+    });
   return {
     recording: state.recording,
     saving: Object.values(state.downloads).some((d) => !d.taskId),
@@ -732,7 +912,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         case 'merge':
-          sendResponse({ ok: true, ...(await startMerge(msg.url, msg.title)) });
+          sendResponse({ ok: true, ...(await startMerge(msg.url, msg.title, isVerifiedPlaylist(msg.url))) });
           break;
         case 'mergeBatch':
           sendResponse({ ok: true, ...(await startBatch(msg.text, msg.title)) });

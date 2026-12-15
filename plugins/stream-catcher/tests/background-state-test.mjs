@@ -186,12 +186,13 @@ test('同一 worker 重建离屏文档时释放旧任务锁', async () => {
   assert.equal((await w.state()).tasks[0].status, 'failed');
 });
 
-test('播放页解析拒绝超大响应和视频内容，不启动后台标签页', async () => {
+test('播放页解析拒绝超大响应，视频内容改为直接下载', async () => {
   const w = worker();
   w.ctx.fetch = async () => new Response(new Uint8Array(8 * 1024 * 1024 + 1));
   assert.match((await w.send({ type: 'captureUrl', url: page })).error, /8 MB/);
+  // 响应头就是音视频时不再当网页读，按类型补扩展名后交给下载器
   w.ctx.fetch = async () => new Response('', { headers: { 'Content-Type': 'video/mp4' } });
-  assert.match((await w.send({ type: 'captureUrl', url: page })).error, /媒体数据/);
+  assert.equal((await w.send({ type: 'captureUrl', url: page })).kind, 'download');
 });
 
 test('重启时下载记录已消失，任务可删除且释放临时文件', async () => {
